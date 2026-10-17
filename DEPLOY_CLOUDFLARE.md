@@ -116,6 +116,54 @@ npm run serve
 
 这个脚本绕过 npm/esbuild 的子进程问题，直接调用 esbuild CLI，然后组装 HTML。
 
+## 如果你看到的是 Workers Builds 界面
+
+如果表单里同时有 **Deploy command**、**Preview command**、**API token**，说明你创建的是 **Worker**，不是 Pages。这个游戏仍然可以部署为 Worker 的 Static Assets，但需要仓库根目录有 `wrangler.jsonc`（本项目已添加）：
+
+```jsonc
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "line-of-fire",
+  "compatibility_date": "2026-10-18",
+  "assets": {
+    "directory": "./dist"
+  },
+  "previews": {}
+}
+```
+
+字段这样填：
+
+| 字段 | 填写 |
+| --- | --- |
+| 构建命令 / Build command | `npm run build` |
+| 部署命令 / Deploy command | `npx wrangler deploy` |
+| 预览命令 / Preview command | `npx wrangler preview`（留默认也可以） |
+| 启用预览构建 / Enable preview builds | 勾选 |
+| 启用 Cloudflare Access 保护 | **不勾选**（否则访问游戏要先登录 Cloudflare） |
+| 高级设置 → 路径 / Root directory | 留空或 `/` |
+| API 令牌 | 留空让 Cloudflare 自动生成；如必须新建，名称可填 `line-of-fire-builds` |
+| 令牌名称 | 仅在新建自定义令牌时填写，建议 `line-of-fire-builds` |
+| 变量名称 | `NODE_VERSION` |
+| 变量值 | `20`（或 `22`） |
+
+构建完成后 Worker 地址通常是：
+
+```
+https://line-of-fire.<你的-workers-子域>.workers.dev
+```
+
+> 如果选择 Workers 部署，需要先把新增的 `wrangler.jsonc` 一起 commit/push，否则构建环境里没有静态资源配置。  
+> 如果你只想要最简单的静态站，建议返回创建流程，选择 **Pages**，这样不需要 Deploy command、Preview command、API token。
+
+### Workers 部署失败时检查
+
+- `wrangler.jsonc` 的 `assets.directory` 必须是 `./dist`。
+- `npm run build` 后 `dist/index.html` 必须存在。
+- Deploy command 必须是 `npx wrangler deploy`，不要填 `npm run build`。
+- Preview command 必须是 `npx wrangler preview`，不要填 `npm run build`。
+- 如果项目根目录不是仓库根目录，把“路径”改成实际子目录，例如 `line-of-fire`。
+
 ## 常见问题
 
 **构建报 Node 版本错误**  
