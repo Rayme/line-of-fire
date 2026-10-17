@@ -1,0 +1,327 @@
+/**
+ * All sound is synthesized at runtime — no asset downloads, no loading screen.
+ * The mix is intentionally dry and percussive, with just enough room delay to
+ * make the atrium feel like hard stone.
+ */
+export class AudioEngine {
+  constructor() {
+    this.ctx = null;
+    this.master = null;
+    this.compressor = null;
+    this.delay = null;
+    this.delaySend = null;
+    this.noiseBuffer = null;
+    this.muted = false;
+    this.ambient = null;
+    this.heartTimer = 0;
+    this.ready = false;
+  }
+
+  init() {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') this.ctx.resume();
+      return;
+    }
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    try {
+      this.ctx = new AudioCtx();
+    } catch {
+      return;
+    }
+
+    this.compressor = this.ctx.createDynamicsCompressor();
+    this.compressor.threshold.value = -18;
+    this.compressor.knee.value = 24;
+    this.compressor.ratio.value = 5;
+    this.compressor.attack.value = 0.003;
+    this.compressor.release.value = 0.22;
+
+    this.master = this.ctx.createGain();
+    this.master.gain.value = this.muted ? 0 : 0.58;
+    this.master.connect(this.compressor);
+    this.compressor.connect(this.ctx.destination);
+
+    // A short slap-back gives the atrium its hard-surface signature.
+    this.delay = this.ctx.createDelay(1.0);
+    this.delay.delayTime.value = 0.13;
+    const feedback = this.ctx.createGain();
+    feedback.gain.value = 0.22;
+    const wet = this.ctx.createGain();
+    wet.gain.value = 0.16;
+    this.delay.connect(feedback);
+    feedback.connect(this.delay);
+    this.delay.connect(wet);
+    wet.connect(this.master);
+    this.delaySend = this.ctx.createGain();
+    this.delaySend.gain.value = 1;
+    this.delaySend.connect(this.delay);
+
+    this.noiseBuffer = this.buildNoise(2.0);
+    this.ready = true;
+    this.startAmbient();
+  }
+
+  buildNoise(seconds) {
+    const length = Math.floor(this.ctx.sampleRate * seconds);
+    const buffer = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+    return buffer;
+  }
+
+  get time() {
+    return this.ctx ? this.ctx.currentTime : 0;
+  }
+
+  makePan(pan = 0) {
+    const p = this.ctx.createStereoPanner();
+    p.pan.value = Math.max(-1, Math.min(1, pan));
+    return p;
+  }
+
+  noise({ dur = 0.12, vol = 0.2, freq = 900, q = 1, type = 'bandpass', pan = 0, when = 0, attack = 0.002, send = 0, rate = 1 }) {
+    if (!this.ready) return;
+    const t = this.time + when;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.playbackRate.value = rate;
+    src.loop = true;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.value = freq;
+    filter.Q.value = q;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(vol, t + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    const panner = this.makePan(pan);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(panner);
+    panner.connect(this.master);
+    if (send > 0) {
+      const s = this.ctx.createGain();
+      s.gain.value = send;
+      panner.connect(s);
+      s.connect(this.delaySend);
+    }
+    src.start(t);
+    src.stop(t + dur + 0.03);
+  }
+
+  tone({ freq = 220, endFreq = null, dur = 0.2, vol = 0.12, type = 'sine', pan = 0, when = 0, attack = 0.003, send = 0 }) {
+    if (!this.ready) return;
+    const t = this.time + when;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t);
+    if (endFreq) osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t + dur);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(vol, t + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    const panner = this.makePan(pan);
+    osc.connect(gain);
+    gain.connect(panner);
+    panner.connect(this.master);
+    if (send > 0) {
+      const s = this.ctx.createGain();
+      s.gain.value = send;
+      panner.connect(s);
+      s.connect(this.delaySend);
+    }
+    osc.start(t);
+    osc.stop(t + dur + 0.03);
+  }
+
+  startAmbient() {
+    if (!this.ready || this.ambient) return;
+    const t = this.time;
+    const bus = this.ctx.createGain();
+    bus.gain.setValueAtTime(0.0001, t);
+    bus.gain.linearRampToValueAtTime(0.14, t + 3.5);
+    bus.connect(this.master);
+
+    const drone = this.ctx.createOscillator();
+    drone.type = 'sine';
+    drone.frequency.value = 46;
+    const droneGain = this.ctx.createGain();
+    droneGain.gain.value = 0.075;
+    drone.connect(droneGain);
+    droneGain.connect(bus);
+
+    const fifth = this.ctx.createOscillator();
+    fifth.type = 'sine';
+    fifth.frequency.value = 69.1;
+    fifth.detune.value = 5;
+    const fifthGain = this.ctx.createGain();
+    fifthGain.gain.value = 0.026;
+    fifth.connect(fifthGain);
+    fifthGain.connect(bus);
+
+    const air = this.ctx.createBufferSource();
+    air.buffer = this.noiseBuffer;
+    air.loop = true;
+    const airFilter = this.ctx.createBiquadFilter();
+    airFilter.type = 'lowpass';
+    airFilter.frequency.value = 240;
+    const airGain = this.ctx.createGain();
+    airGain.gain.value = 0.018;
+    air.connect(airFilter);
+    airFilter.connect(airGain);
+    airGain.connect(bus);
+
+    const lfo = this.ctx.createOscillator();
+    lfo.frequency.value = 0.065;
+    const lfoGain = this.ctx.createGain();
+    lfoGain.gain.value = 0.012;
+    lfo.connect(lfoGain);
+    lfoGain.connect(droneGain.gain);
+
+    drone.start(t);
+    fifth.start(t);
+    air.start(t);
+    lfo.start(t);
+    this.ambient = { bus, drone, fifth, air, lfo };
+  }
+
+  setMuted(muted) {
+    this.muted = muted;
+    if (this.master && this.ctx) {
+      this.master.gain.cancelScheduledValues(this.time);
+      this.master.gain.linearRampToValueAtTime(muted ? 0.0001 : 0.58, this.time + 0.08);
+    }
+  }
+
+  toggleMute() {
+    this.setMuted(!this.muted);
+    return this.muted;
+  }
+
+  uiClick() {
+    this.tone({ freq: 820, endFreq: 540, dur: 0.045, vol: 0.025, type: 'square' });
+  }
+
+  gunshot(player = true, pan = 0, distance = 0) {
+    if (!this.ready) return;
+    if (player) {
+      this.noise({ dur: 0.16, vol: 0.36, freq: 1100, q: 0.6, type: 'bandpass', send: 0.35, rate: 1.6 });
+      this.noise({ dur: 0.055, vol: 0.22, freq: 3100, q: 1.5, type: 'highpass', send: 0.18 });
+      this.tone({ freq: 120, endFreq: 42, dur: 0.17, vol: 0.28, type: 'sine' });
+      this.tone({ freq: 330, endFreq: 140, dur: 0.055, vol: 0.06, type: 'triangle', send: 0.2 });
+      // mechanical slide
+      this.noise({ dur: 0.035, vol: 0.055, freq: 2400, q: 2, type: 'bandpass', when: 0.055, pan: 0.25 });
+    } else {
+      const atten = 1 / (1 + distance * 0.045);
+      this.noise({ dur: 0.19, vol: 0.3 * atten, freq: 850, q: 0.55, type: 'bandpass', pan, send: 0.55, rate: 1.2 });
+      this.tone({ freq: 90, endFreq: 34, dur: 0.2, vol: 0.16 * atten, type: 'sine', pan, send: 0.3 });
+      this.noise({ dur: 0.05, vol: 0.12 * atten, freq: 2800, q: 1.4, type: 'highpass', pan });
+    }
+  }
+
+  emptyClick() {
+    this.noise({ dur: 0.018, vol: 0.09, freq: 4200, q: 4, type: 'bandpass' });
+    this.tone({ freq: 760, dur: 0.025, vol: 0.03, type: 'square' });
+  }
+
+  reload() {
+    if (!this.ready) return;
+    this.noise({ dur: 0.035, vol: 0.07, freq: 1900, q: 2.6, type: 'bandpass' });
+    this.noise({ dur: 0.04, vol: 0.08, freq: 1100, q: 2, type: 'bandpass', when: 0.28 });
+    this.tone({ freq: 260, endFreq: 180, dur: 0.045, vol: 0.04, type: 'square', when: 0.34 });
+    this.noise({ dur: 0.045, vol: 0.09, freq: 2600, q: 2.5, type: 'bandpass', when: 0.92 });
+    this.tone({ freq: 520, endFreq: 700, dur: 0.04, vol: 0.035, type: 'square', when: 0.98 });
+    this.noise({ dur: 0.03, vol: 0.055, freq: 3600, q: 3, type: 'bandpass', when: 1.17 });
+  }
+
+  hitmarker(head = false) {
+    if (head) {
+      this.tone({ freq: 1720, endFreq: 1580, dur: 0.09, vol: 0.07, type: 'sine' });
+      this.tone({ freq: 2580, endFreq: 2540, dur: 0.075, vol: 0.035, type: 'sine' });
+      this.noise({ dur: 0.045, vol: 0.08, freq: 1900, q: 1.2, type: 'bandpass' });
+    } else {
+      this.tone({ freq: 720, endFreq: 610, dur: 0.045, vol: 0.04, type: 'triangle' });
+      this.noise({ dur: 0.035, vol: 0.035, freq: 1500, q: 1.6, type: 'bandpass' });
+    }
+  }
+
+  bodyImpact() {
+    this.tone({ freq: 110, endFreq: 65, dur: 0.12, vol: 0.11, type: 'sine' });
+    this.noise({ dur: 0.05, vol: 0.055, freq: 500, q: 0.8, type: 'lowpass' });
+  }
+
+  neutralized() {
+    this.tone({ freq: 90, endFreq: 38, dur: 0.32, vol: 0.13, type: 'sine' });
+    this.noise({ dur: 0.2, vol: 0.08, freq: 320, q: 0.5, type: 'lowpass', send: 0.4 });
+  }
+
+  whiz(pan = 0, close = 1) {
+    if (!this.ready) return;
+    const vol = 0.11 * close;
+    this.noise({ dur: 0.16, vol, freq: 3300, q: 0.8, type: 'highpass', pan, rate: 1.3 });
+    this.tone({ freq: 1700, endFreq: 420, dur: 0.1, vol: vol * 0.25, type: 'sine', pan });
+  }
+
+  hurt(level = 1) {
+    if (!this.ready) return;
+    this.tone({ freq: 90, endFreq: 32, dur: 0.4, vol: 0.4, type: 'sine' });
+    this.noise({ dur: 0.35, vol: 0.22, freq: 360, q: 0.6, type: 'lowpass', send: 0.6 });
+    this.tone({ freq: 3800 - level * 500, endFreq: 3200, dur: 0.65, vol: 0.028 + level * 0.018, type: 'sine', when: 0.02 });
+    if (level >= 2) this.tone({ freq: 55, endFreq: 40, dur: 1.1, vol: 0.2, type: 'sine', when: 0.08 });
+  }
+
+  heartbeat(intensity = 1) {
+    if (!this.ready) return;
+    this.tone({ freq: 55, endFreq: 38, dur: 0.16, vol: 0.12 * intensity, type: 'sine' });
+    this.tone({ freq: 48, endFreq: 34, dur: 0.2, vol: 0.09 * intensity, type: 'sine', when: 0.18 });
+  }
+
+  footstep(speed = 1, pan = 0) {
+    this.noise({ dur: 0.055, vol: Math.min(0.055, 0.018 + speed * 0.005), freq: 240 + Math.random() * 140, q: 0.8, type: 'lowpass', pan });
+  }
+
+  jump() {
+    this.noise({ dur: 0.07, vol: 0.04, freq: 360, q: 0.8, type: 'lowpass' });
+  }
+
+  land(hard = false) {
+    this.noise({ dur: hard ? 0.13 : 0.075, vol: hard ? 0.11 : 0.055, freq: 210, q: 0.8, type: 'lowpass' });
+    this.tone({ freq: 68, endFreq: 42, dur: hard ? 0.18 : 0.1, vol: hard ? 0.1 : 0.04, type: 'sine' });
+  }
+
+  enemyAlert() {
+    if (!this.ready) return;
+    this.tone({ freq: 420, endFreq: 300, dur: 0.12, vol: 0.035, type: 'square', send: 0.5 });
+    this.tone({ freq: 310, endFreq: 210, dur: 0.16, vol: 0.03, type: 'square', when: 0.09, send: 0.5 });
+  }
+
+  victory() {
+    if (!this.ready) return;
+    const notes = [110, 164.8, 220, 329.6];
+    notes.forEach((f, i) => {
+      this.tone({ freq: f, dur: 2.4, vol: 0.055, type: 'sine', when: i * 0.11, send: 0.5, attack: 0.03 });
+      this.tone({ freq: f * 2.01, dur: 1.8, vol: 0.014, type: 'triangle', when: i * 0.11, send: 0.4 });
+    });
+  }
+
+  death() {
+    if (!this.ready) return;
+    this.tone({ freq: 74, endFreq: 28, dur: 3.0, vol: 0.22, type: 'sine', attack: 0.02, send: 0.4 });
+    this.tone({ freq: 146, endFreq: 70, dur: 2.4, vol: 0.06, type: 'triangle', send: 0.5 });
+    this.noise({ dur: 1.4, vol: 0.11, freq: 240, q: 0.5, type: 'lowpass', send: 0.5 });
+  }
+
+  updateHeartbeat(dt, level) {
+    if (!this.ready || level < 1) return;
+    this.heartTimer -= dt;
+    if (this.heartTimer <= 0) {
+      this.heartbeat(level >= 2 ? 1.45 : 0.8);
+      this.heartTimer = level >= 2 ? 0.72 : 1.08;
+    }
+  }
+
+  resume() {
+    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+  }
+}

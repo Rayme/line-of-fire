@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="theme-color" content="#05070a" />
+  <title>LINE OF FIRE // 极简第一人称射击</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div id="game">
+    <canvas id="viewport" aria-label="3D 游戏画面"></canvas>
+
+    <div id="vignette" aria-hidden="true"></div>
+    <div id="grain" aria-hidden="true"></div>
+    <div id="scanlines" aria-hidden="true"></div>
+    <div id="damage-flash" aria-hidden="true"></div>
+    <div id="fade" aria-hidden="true"></div>
+
+    <!-- ===================== HUD ===================== -->
+    <section id="hud" class="hidden" aria-live="polite">
+      <div class="hud-top">
+        <div class="mission-block">
+          <div class="eyebrow"><span class="live-dot"></span>CASE 01 // THE ATRIUM</div>
+          <h2>CLEAR THE FLOOR</h2>
+          <div class="objective-line">
+            <span>HOSTILES</span>
+            <strong id="enemy-count">07</strong>
+          </div>
+        </div>
+        <div class="condition-block">
+          <div id="condition-lines"></div>
+          <div class="mute-hint">M 静音&nbsp;&nbsp;·&nbsp;&nbsp;ESC 暂停</div>
+        </div>
+      </div>
+
+      <div id="upper-feed" aria-hidden="true"></div>
+
+      <div id="crosshair" aria-hidden="true">
+        <i class="ch ch-t"></i><i class="ch ch-r"></i><i class="ch ch-b"></i><i class="ch ch-l"></i>
+        <b class="ch-dot"></b>
+        <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
+      </div>
+
+      <div class="hud-bottom">
+        <div class="field-notes">
+          <div class="note-line"><span>WASD</span> 移动</div>
+          <div class="note-line"><span>SHIFT</span> 冲刺</div>
+          <div class="note-line"><span>C</span> 蹲伏</div>
+          <div class="note-line"><span>R</span> 换弹</div>
+        </div>
+
+        <div class="weapon-block">
+          <div class="weapon-label">
+            <span>SIDEARM</span>
+            <em>9MM · SEMI</em>
+          </div>
+          <div class="ammo-line">
+            <span id="ammo-count">12</span>
+            <span class="ammo-divider">/</span>
+            <span class="ammo-reserve">∞</span>
+          </div>
+          <div id="bullet-rack" aria-hidden="true"></div>
+          <div id="reload-track" aria-hidden="true"><div id="reload-fill"></div></div>
+          <div id="reload-caption">RELOADING</div>
+        </div>
+      </div>
+
+      <div id="damage-direction" aria-hidden="true"></div>
+      <div id="toast" aria-hidden="true"></div>
+      <div id="intro-card" aria-hidden="true">
+        <div class="intro-rule"></div>
+        <div class="intro-kicker">THE ATRIUM // 7 HOSTILES</div>
+        <div class="intro-title">THEY SHOOT IN THREES</div>
+        <div class="intro-sub">两枪躯干，一枪头。<br />别停在原地。</div>
+      </div>
+      <div id="lock-hint" class="hidden">点击画面锁定鼠标</div>
+    </section>
+
+    <!-- ===================== MAIN MENU ===================== -->
+    <section id="menu" class="screen">
+      <div class="menu-shade"></div>
+      <div class="menu-frame">
+        <header class="menu-header">
+          <span>LINE OF FIRE</span>
+          <span class="header-center">A MINIMALIST FIRST-PERSON SHOOTER</span>
+          <span>SP // 001</span>
+        </header>
+
+        <div class="menu-main">
+          <div class="menu-kicker"><span></span> ONE MAN. ONE PISTOL. ONE FLOOR.</div>
+          <h1>LINE<br /><span>OF FIRE</span></h1>
+          <p class="tagline">七个人。一把手枪。<br />他们出手之前，会先告诉你。</p>
+
+          <button id="start-button" class="primary-button" type="button">
+            <span class="button-index">01</span>
+            <span class="button-copy">进入中庭<em>ENTER THE ATRIUM</em></span>
+            <span class="button-arrow">→</span>
+          </button>
+
+          <div class="briefing">
+            <div class="brief-cell">
+              <label>目标 / OBJECTIVE</label>
+              <p>清除中庭内所有武装人员。</p>
+            </div>
+            <div class="brief-cell">
+              <label>伤害 / DAMAGE</label>
+              <p>头部一击致命。躯干两枪倒地。</p>
+            </div>
+            <div class="brief-cell alert-cell">
+              <label>警告 / DOCTRINE</label>
+              <p>敌人执行莫桑比克射击法：两枪躯干，一枪头。</p>
+            </div>
+          </div>
+
+          <div class="controls-strip">
+            <div><kbd>W A S D</kbd><span>移动</span></div>
+            <div><kbd>鼠标</kbd><span>瞄准</span></div>
+            <div><kbd>左键</kbd><span>射击</span></div>
+            <div><kbd>右键</kbd><span>瞄准</span></div>
+            <div><kbd>SHIFT</kbd><span>冲刺</span></div>
+            <div><kbd>空格</kbd><span>跳跃</span></div>
+            <div><kbd>C</kbd><span>蹲伏</span></div>
+            <div><kbd>R</kbd><span>换弹</span></div>
+          </div>
+        </div>
+
+        <footer class="menu-footer">
+          <span>点击进入后浏览器会锁定鼠标</span>
+          <span>MOUSE + KEYBOARD REQUIRED</span>
+          <span>ESC TO PAUSE</span>
+        </footer>
+      </div>
+    </section>
+
+    <!-- ===================== PAUSE ===================== -->
+    <section id="pause" class="screen overlay-screen hidden">
+      <div class="panel pause-panel">
+        <div class="panel-kicker">INTERMISSION</div>
+        <h2>PAUSED</h2>
+        <p class="panel-copy">枪声还在等你。</p>
+        <div class="panel-actions">
+          <button id="resume-button" class="primary-button compact" type="button">
+            <span class="button-copy">继续<em>RESUME</em></span><span class="button-arrow">→</span>
+          </button>
+          <button id="pause-restart-button" class="ghost-button" type="button">重新开始 / RESTART</button>
+          <button id="pause-menu-button" class="ghost-button" type="button">返回标题 / TITLE</button>
+        </div>
+        <div class="pause-controls">
+          <span>WASD 移动</span><span>左键 射击</span><span>右键 瞄准</span><span>R 换弹</span><span>SHIFT 冲刺</span><span>C 蹲伏</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== END ===================== -->
+    <section id="end" class="screen overlay-screen hidden">
+      <div class="panel end-panel">
+        <div id="end-kicker" class="panel-kicker">MISSION REPORT</div>
+        <h2 id="end-title">FLOOR CLEARED</h2>
+        <p id="end-copy" class="panel-copy"></p>
+        <div class="end-stats">
+          <div><label>TIME</label><strong id="stat-time">--:--</strong></div>
+          <div><label>ACCURACY</label><strong id="stat-accuracy">--%</strong></div>
+          <div><label>HEADSHOTS</label><strong id="stat-headshots">--</strong></div>
+          <div><label>HOSTILES</label><strong id="stat-kills">--</strong></div>
+        </div>
+        <div class="panel-actions horizontal">
+          <button id="restart-button" class="primary-button compact" type="button">
+            <span class="button-copy">再试一次<em>RUN IT AGAIN</em></span><span class="button-arrow">→</span>
+          </button>
+          <button id="end-menu-button" class="ghost-button" type="button">返回标题 / TITLE</button>
+        </div>
+      </div>
+    </section>
+
+    <div id="boot-error" class="hidden"></div>
+  </div>
+
+  <script src="./game.js"></script>
+</body>
+</html>

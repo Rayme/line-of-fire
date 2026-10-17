@@ -1,0 +1,593 @@
+import * as THREE from 'three';
+import { createWorld } from './world.js';
+import { Input } from './input.js';
+import { AudioEngine } from './audio.js';
+import { Effects } from './effects.js';
+import { UI } from './ui.js';
+import { Player } from './player.js';
+import { EnemyManager } from './enemies.js';
+
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+function formatTime(seconds) {
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+class Game {
+  constructor() {
+    this.canvas = document.getElementById('viewport');
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: this.canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+      alpha: false,
+      stencil: false,
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x05070a);
+    this.camera = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.03, 180);
+    this.scene.add(this.camera);
+
+    this.input = new Input();
+    this.audio = new AudioEngine();
+    this.ui = new UI();
+    this.effects = new Effects(this.scene);
+    this.world = createWorld(this.scene);
+
+    this.state = 'menu';
+    this.menuTime = 0;
+    this.runTime = 0;
+    this.dt = 0;
+    this.intentionalUnlock = false;
+    this.contactNotified = false;
+    this.globalAlertPlayed = false;
+    this.endCountdown = 0;
+    this.pointerLockAvailable = 'requestPointerLock' in this.canvas;
+    this.debugNoAI = false;
+
+    this.stats = this.freshStats();
+    this.enemies = null;
+    this.player = null;
+
+    this.buildPlayer();
+    this.buildEnemies();
+
+    this.ui.bind({
+      start: () => this.startGame(),
+      resume: () => this.resumeGame(),
+      restart: () => this.startGame(),
+      menu: () => this.returnToMenu(),
+    });
+
+    this.bindDom();
+    this.ui.showMenu();
+    this.player.setWeaponVisible(false);
+    this.positionMenuCamera(0);
+    this.resize();
+    this.clock = new THREE.Clock();
+    this.loop = this.loop.bind(this);
+    requestAnimationFrame(this.loop);
+
+    window.__LOF = this;
+  }
+
+  freshStats() {
+    return {
+      shots: 0,
+      hits: 0,
+      headshots: 0,
+      kills: 0,
+      bodyDowns: 0,
+      startTime: 0,
+    };
+  }
+
+  buildPlayer() {
+    this.player = new Player({
+      camera: this.camera,
+      scene: this.scene,
+      world: this.world,
+      input: this.input,
+      audio: this.audio,
+      effects: this.effects,
+      ui: this.ui,
+      callbacks: {
+        onAmmo: () => {},
+        onReloadStart: () => {},
+        onShot: () => {
+          this.stats.shots = this.player.shotsFired;
+        },
+        onWorldHit: () => {},
+        onEnemyHit: (enemy, part) => {
+          this.stats.hits++;
+          if (part === 'head') this.stats.headshots++;
+        },
+        getEnemyHitMeshes: () => this.enemies ? this.enemies.getHitMeshes() : [],
+        alertEnemies: (position, radius, source) => {
+          if (this.enemies) this.enemies.alertAll(position, source, radius);
+        },
+        onPlayerDamaged: (level, part) => this.onPlayerDamaged(level, part),
+        onDeath: (cause) => this.onPlayerDeath(cause),
+      },
+    });
+    this.player.game = this;
+  }
+
+  buildEnemies() {
+    this.enemies = new EnemyManager({
+      scene: this.scene,
+      world: this.world,
+      player: this.player,
+      callbacks: {
+        onEnemyFire: (enemy, data) => this.resolveEnemyShot(enemy, data),
+        onAlert: (enemy, source) => this.onEnemyAlert(enemy, source),
+        onNeutralized: (enemy, info) => this.onEnemyNeutralized(enemy, info),
+        onGlobalAlert: (source) => this.onGlobalAlert(source),
+      },
+    });
+  }
+
+  bindDom() {
+    window.addEventListener('resize', () => this.resize());
+    document.addEventListener('pointerlockchange', () => {
+      const locked = document.pointerLockElement === this.canvas;
+      this.input.locked = locked;
+      if (locked) {
+        this.ui.setLockHint(false);
+        if (this.state === 'playing') this.ui.hidePause();
+        return;
+      }
+      if (this.state === 'playing' && !this.intentionalUnlock) {
+        this.pauseGame();
+      }
+      this.intentionalUnlock = false;
+    });
+    document.addEventListener('pointerlockerror', () => {
+      this.ui.setLockHint(this.state === 'playing');
+    });
+
+    this.canvas.addEventListener('click', () => {
+      if (this.state === 'playing' && !this.input.locked) this.requestLock();
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Escape') {
+        if (this.state === 'playing') {
+          // Browsers exit pointer lock on ESC themselves; pause here regardless.
+          this.pauseGame();
+        }
+      } else if (e.code === 'KeyM' && this.state === 'playing') {
+        const muted = this.audio.toggleMute();
+        this.ui.toast(muted ? 'MUTED' : 'AUDIO ON');
+      }
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.state === 'playing') this.pauseGame();
+    });
+  }
+
+  resize() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h, false);
+  }
+
+  // -------------------------------------------------------------- run lifecycle
+
+  resetRun() {
+    this.effects.clear();
+    this.player.reset(this.world.spawn, this.world.spawnYaw);
+    this.player.setWeaponVisible(true);
+    this.enemies.reset();
+    this.stats = this.freshStats();
+    this.runTime = 0;
+    this.contactNotified = false;
+    this.globalAlertPlayed = false;
+    this.intentionalUnlock = false;
+    this.endCountdown = 0;
+    this.input.clear();
+    this.ui.reset();
+    this.ui.setEnemyCount(this.enemies.remaining);
+  }
+
+  startGame() {
+    this.audio.init();
+    this.audio.resume();
+    this.audio.uiClick();
+    this.resetRun();
+    this.state = 'playing';
+    this.input.enabled = true;
+    this.ui.startRun();
+    this.ui.setFade(true);
+    setTimeout(() => {
+      this.ui.setFade(false);
+      this.ui.setIntro();
+    }, 250);
+    this.requestLock();
+  }
+
+  returnToMenu() {
+    this.state = 'menu';
+    this.input.enabled = false;
+    this.input.clear();
+    this.releaseLock();
+    this.effects.clear();
+    this.enemies.reset();
+    this.player.reset(this.world.spawn, this.world.spawnYaw);
+    this.player.setWeaponVisible(false);
+    this.ui.showMenu();
+    this.menuTime = 0;
+    this.positionMenuCamera(0);
+  }
+
+  pauseGame() {
+    if (this.state !== 'playing') return;
+    this.state = 'paused';
+    this.input.enabled = false;
+    this.input.clear();
+    this.ui.showPause();
+    this.releaseLock();
+  }
+
+  resumeGame() {
+    if (this.state !== 'paused') return;
+    this.audio.init();
+    this.audio.resume();
+    this.audio.uiClick();
+    this.state = 'playing';
+    this.input.enabled = true;
+    this.ui.hidePause();
+    this.requestLock();
+  }
+
+  requestLock() {
+    if (!this.pointerLockAvailable) {
+      this.ui.setLockHint(true);
+      return;
+    }
+    try {
+      const result = this.canvas.requestPointerLock({ unadjustedMovement: true });
+      if (result && typeof result.catch === 'function') {
+        result.catch(() => {
+          try {
+            this.canvas.requestPointerLock();
+          } catch {
+            this.ui.setLockHint(true);
+          }
+        });
+      }
+      this.ui.setLockHint(false);
+    } catch {
+      try {
+        this.canvas.requestPointerLock();
+        this.ui.setLockHint(false);
+      } catch {
+        this.ui.setLockHint(true);
+      }
+    }
+  }
+
+  releaseLock() {
+    if (document.pointerLockElement) {
+      this.intentionalUnlock = true;
+      try {
+        document.exitPointerLock();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  finishRound(victory) {
+    this.releaseLock();
+    const accuracy = this.stats.shots > 0 ? Math.round((this.stats.hits / this.stats.shots) * 100) : 0;
+    this.ui.showEnd({
+      victory,
+      reason: this.player.deathCause,
+      stats: {
+        time: formatTime(this.runTime),
+        accuracy: `${accuracy}%`,
+        headshots: String(this.stats.headshots).padStart(2, '0'),
+        kills: String(this.stats.kills).padStart(2, '0'),
+      },
+    });
+    this.ui.setEnemyCount(this.enemies.remaining);
+    if (victory) this.audio.victory();
+  }
+
+  // -------------------------------------------------------------- combat callbacks
+
+  onEnemyAlert(enemy, source) {
+    if (source === 'visual' && !this.contactNotified) {
+      this.contactNotified = true;
+      this.audio.enemyAlert();
+      this.pushFeed('CONTACT', '');
+    }
+  }
+
+  onGlobalAlert(source) {
+    if (this.globalAlertPlayed) return;
+    this.globalAlertPlayed = true;
+    this.audio.enemyAlert();
+    if (source === 'visual') this.pushFeed('CONTACT', '');
+  }
+
+  onEnemyNeutralized(enemy, info) {
+    this.stats.kills++;
+    if (info.cause === 'body' || info.cause === 'limb') this.stats.bodyDowns++;
+    const remaining = this.enemies.remaining;
+    this.ui.setEnemyCount(remaining);
+    this.audio.neutralized();
+    if (info.cause === 'head') this.pushFeed('HOSTILE DOWN // HEADSHOT', 'head');
+    else if (info.cause === 'limb') this.pushFeed('HOSTILE DOWN // LIMB', '');
+    else this.pushFeed('HOSTILE DOWN // INCAPACITATED', '');
+    this.player.shake = Math.min(1, this.player.shake + 0.08);
+    if (remaining === 0 && this.state === 'playing') {
+      this.state = 'victory';
+      this.input.enabled = false;
+      this.endCountdown = 1.35;
+      this.player.setWeaponVisible(false);
+    }
+  }
+
+  onPlayerDamaged(level, part) {
+    const text = part === 'limb' ? 'GRAZED' : level >= 2 ? 'CRITICAL — MOVE' : 'HIT — TORSO';
+    this.pushFeed(text, level >= 2 ? 'head' : '');
+    this.player.shake = Math.min(1.5, this.player.shake + (level >= 2 ? 0.65 : 0.25));
+  }
+
+  onPlayerDeath(cause) {
+    if (this.state !== 'playing') return;
+    this.state = 'dying';
+    this.input.enabled = false;
+    this.input.clear();
+    this.endCountdown = 1.9;
+    this.player.setWeaponVisible(false);
+    this.pushFeed(cause === 'head' ? 'FATAL // HEAD' : 'FATAL // BLOOD LOSS', 'head');
+  }
+
+  resolveEnemyShot(enemy, { muzzle, targetPart, target, spread }) {
+    if (this.state !== 'playing' && this.state !== 'dying') return;
+    if (this.player.dead) return;
+
+    const toCam = enemy.position.clone().sub(this.camera.position);
+    const right = V(1, 0, 0).applyQuaternion(this.camera.quaternion);
+    const pan = clamp(toCam.normalize().dot(right), -1, 1);
+    const dist = enemy.position.distanceTo(this.player.position);
+    this.audio.gunshot(false, pan, dist);
+    // The first shot on the floor pulls everyone toward the noise.
+    this.enemies.alertAll(this.player.position, 'gunshot', 68);
+
+    const aimDir = target.clone().sub(muzzle).normalize();
+    const side = new THREE.Vector3().crossVectors(aimDir, V(0, 1, 0)).normalize();
+    const up = new THREE.Vector3().crossVectors(side, aimDir).normalize();
+    const dir = aimDir.clone()
+      .addScaledVector(side, (Math.random() - 0.5) * spread * 2)
+      .addScaledVector(up, (Math.random() - 0.5) * spread * 2)
+      .normalize();
+
+    const ray = new THREE.Ray(muzzle.clone(), dir);
+    const headSphere = this.player.getHeadSphere();
+    const bodySphere = this.player.getBodySphere();
+    const headPoint = ray.intersectSphere(headSphere, new THREE.Vector3());
+    const bodyPoint = ray.intersectSphere(bodySphere, new THREE.Vector3());
+    let playerDist = Infinity;
+    let hitPart = null;
+    let hitPoint = null;
+    if (headPoint) {
+      const d = muzzle.distanceTo(headPoint);
+      if (d < playerDist) {
+        playerDist = d;
+        hitPart = 'head';
+        hitPoint = headPoint;
+      }
+    }
+    if (bodyPoint) {
+      const d = muzzle.distanceTo(bodyPoint);
+      if (d < playerDist) {
+        playerDist = d;
+        hitPart = 'body';
+        hitPoint = bodyPoint;
+      }
+    }
+
+    const worldHit = this.world.raycastWorld(muzzle, dir, 120);
+    const worldDist = worldHit ? worldHit.distance : Infinity;
+
+    let endpoint;
+    if (hitPart && playerDist < worldDist) {
+      endpoint = hitPoint.clone();
+      this.effects.enemyTracer(muzzle, endpoint);
+      this.player.takeDamage(hitPart, enemy);
+      if (hitPart === 'head') this.ui.damage(3);
+    } else if (worldHit) {
+      endpoint = worldHit.point.clone();
+      this.effects.enemyTracer(muzzle, endpoint);
+      this.effects.impact(worldHit.point);
+    } else {
+      endpoint = muzzle.clone().addScaledVector(dir, 90);
+      this.effects.enemyTracer(muzzle, endpoint);
+    }
+
+    // Whizz-by feedback when a round passes close without connecting.
+    if (!hitPart) {
+      const headCenter = this.player.getHeadSphere().center;
+      const distanceToRay = Math.sqrt(ray.distanceSqToPoint(headCenter));
+      if (distanceToRay < 2.8) {
+        this.audio.whiz(pan, Math.max(0.2, 1 - distanceToRay / 2.8));
+        this.player.shake = Math.min(1, this.player.shake + 0.12);
+      }
+    }
+  }
+
+  pushFeed(text, kind = '') {
+    this.ui.feed(text, kind);
+  }
+
+  // -------------------------------------------------------------- menu camera / loop
+
+  positionMenuCamera(dt) {
+    this.menuTime += dt;
+    const a = 0.68 + Math.sin(this.menuTime * 0.045) * 0.22;
+    const radius = 34;
+    this.camera.position.set(Math.sin(a) * radius, 12.2 + Math.sin(this.menuTime * 0.09) * 0.5, Math.cos(a) * radius);
+    this.camera.rotation.order = 'YXZ';
+    this.camera.lookAt(0, 2.0, -7);
+  }
+
+  update(dt) {
+    if (this.state === 'menu') {
+      this.world.update(dt);
+      this.positionMenuCamera(dt);
+      this.effects.update(dt);
+      return;
+    }
+
+    if (this.state === 'playing') {
+      this.runTime += dt;
+      this.player.update(dt);
+      if (!this.debugNoAI) this.enemies.update(dt);
+      this.world.update(dt);
+      this.effects.update(dt);
+      this.ui.setEnemyCount(this.enemies.remaining);
+      return;
+    }
+
+    if (this.state === 'paused') {
+      return;
+    }
+
+    if (this.state === 'dying' || this.state === 'dead') {
+      this.player.update(dt);
+      this.enemies.update(dt);
+      this.world.update(dt);
+      this.effects.update(dt);
+      this.endCountdown -= dt;
+      if (this.endCountdown <= 0 && this.state === 'dying') {
+        this.state = 'dead';
+        this.finishRound(false);
+      }
+      return;
+    }
+
+    if (this.state === 'victory' || this.state === 'cleared') {
+      this.world.update(dt);
+      this.effects.update(dt);
+      this.enemies.updateCorpses(dt);
+      this.endCountdown -= dt;
+      if (this.endCountdown <= 0 && this.state === 'victory') {
+        this.state = 'cleared';
+        this.finishRound(true);
+      }
+    }
+  }
+
+  loop() {
+    requestAnimationFrame(this.loop);
+    const dt = Math.min(0.05, this.clock.getDelta());
+    this.dt = dt;
+    this.update(dt);
+    this.renderer.render(this.scene, this.camera);
+    this.input.endFrame();
+  }
+
+  // -------------------------------------------------------------- debug helpers
+
+  debugStart() {
+    this.startGame();
+  }
+
+  debugTeleport(x, y, z) {
+    this.player.position.set(x, y, z);
+    this.player.velocity.set(0, 0, 0);
+    this.player.grounded = true;
+    this.player.updateCamera(0);
+    return this.player.getDebugState();
+  }
+
+  debugLook(yaw, pitch) {
+    this.player.yaw = yaw;
+    this.player.pitch = pitch;
+    this.player.updateCamera(0);
+    return this.player.getDebugState();
+  }
+
+  debugAimAt(index, part = 'head') {
+    const enemy = this.enemies.enemies[index];
+    if (!enemy) return false;
+    const target = part === 'head' ? enemy.getHeadSphere().center.clone() : enemy.getChestPoint();
+    const eye = this.player.getEyePosition();
+    const d = target.clone().sub(eye).normalize();
+    this.player.yaw = Math.atan2(-d.x, -d.z);
+    this.player.pitch = Math.asin(clamp(d.y, -1, 1));
+    this.player.updateCamera(0);
+    return true;
+  }
+
+  debugFire() {
+    this.player.tryFire();
+    return this.player.getDebugState();
+  }
+
+  debugNeutralizeAll() {
+    for (const enemy of this.enemies.enemies) {
+      if (!enemy.neutralized) enemy.neutralize('head');
+    }
+    return this.enemies.getDebugState();
+  }
+
+  debugDamage(part = 'body') {
+    this.player.takeDamage(part);
+    return this.player.getDebugState();
+  }
+
+  debugState() {
+    return {
+      state: this.state,
+      stats: this.stats,
+      runTime: this.runTime,
+      player: this.player.getDebugState(),
+      enemies: this.enemies.getDebugState(),
+      pointerLocked: document.pointerLockElement === this.canvas,
+    };
+  }
+}
+
+function boot() {
+  try {
+    const game = new Game();
+    const errorBox = document.getElementById('boot-error');
+    if (!game.renderer.getContext()) throw new Error('WebGL unavailable');
+    if (errorBox) errorBox.classList.add('hidden');
+    return game;
+  } catch (err) {
+    const errorBox = document.getElementById('boot-error');
+    if (errorBox) {
+      errorBox.classList.remove('hidden');
+      errorBox.textContent =
+        'LINE OF FIRE could not start.\n\n' +
+        'This game needs WebGL. Try a current version of Chrome, Edge, or Firefox,\n' +
+        'and make sure hardware acceleration is enabled.\n\n' +
+        String(err && err.message ? err.message : err);
+    }
+    // eslint-disable-next-line no-console
+    console.error(err);
+    return null;
+  }
+}
+
+boot();

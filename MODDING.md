@@ -1,0 +1,242 @@
+# 后续修改指南：从代码到 vibe coding
+
+这份 DEMO 的源文件在 `src/`。`dist/`、根目录 `LINE_OF_FIRE.html` 都是构建产物，**不要直接修改**，否则下一次构建会被覆盖。
+
+## 先决定修改的“形态”
+
+不要从空白工程重写。最有效的路径是每次只做一个可以玩、可以截图的 **vertical slice（纵向切片）**：
+
+1. **先做“换皮”**：保留当前敌人骨架、命中盒和 AI，只改材质、比例、头部形状、服装附件。先确认新风格在游戏里有辨识度。
+2. **再做“变体”**：如果开始需要多个敌人类别，再抽 `enemy config`（血量、命中盒比例、武器、AI 参数、外观参数）。
+3. **最后做“资产管线”**：如果确实需要真正的人物模型，再引入 glTF / GLB、骨骼动画和独立命中盒。
+4. **地图同理**：先重排现有 blockout，再抽 `map data`，最后才考虑导入完整美术场景。
+
+对于当前这种极简线条风格，**继续用 Three.js 基础几何体 + 代码建图，通常比导入 Blender 场景更快、更统一**。只有角色和场景开始追求写实细节时，才值得上外部资产。
+
+## 人物外形从哪里改
+
+主要文件：`src/enemies.js`
+
+### 快速换皮
+
+入口在 `Enemy.buildModel()`：
+
+- `suit`、`suitLight`：西装主体的颜色与材质。
+- `skin`：头部和手的颜色。
+- `red`：领口、领带、红色识别色。
+- `glove`：手套。
+- `edge`、`edgeDim`：线框轮廓的亮度和粗细（Three.js 的线宽实际上不会生效，主要靠颜色和透明度）。
+- `IcosahedronGeometry(0.145, 2)`：头部低多边形球体。可以换成方块、圆柱、带帽子/面罩的复合造型。
+- 肩部、手臂、枪套、衣摆都是 `addMesh(...)` 生成的，可以直接加/删/改尺寸。
+
+当前敌人的身高契约：
+
+- 脚底在 `y = 0`。
+- 身高约 `1.8m`。
+- 头部中心在 `y = 1.66`。
+- 手枪挂在 `this.gun` 上，枪口、激光和弹道都从它计算。
+
+### 必须一起改的命中盒
+
+在 `buildModel()` 后半段有：
+
+```js
+addHit(new THREE.SphereGeometry(0.19, 10, 8), 'head', 0, 1.66, 0);
+addHit(new THREE.BoxGeometry(0.58, 0.8, 0.36), 'body', 0, 1.15, 0);
+addHit(new THREE.BoxGeometry(0.18, 0.85, 0.25), 'limb', -0.13, 0.43, 0);
+addHit(new THREE.BoxGeometry(0.18, 0.85, 0.25), 'limb', 0.13, 0.43, 0);
+```
+
+这些是**不可见命中盒**，枪弹射线命中的是它们，而不是可见模型。改身体比例、身高、头部位置时，必须同步修改：
+
+- `addHit` 中的坐标和尺寸。
+- `getHeadSphere()`。
+- `getChestPoint()`。
+- `this.radius`、`this.height`。
+- 如果敌人被抬高或换楼层，还要改 `ENEMY_SPECS` 中的 `floor` 和 `zone`。
+
+如果只改材质或衣服附件，通常不需要动命中盒。
+
+### 动画和死亡表现
+
+- 呼吸、受击晃动：`animateIdle()`。
+- 躯干中枪/被击倒：`takeBullet()`、`neutralize()`。
+- 倒地动画：`updateNeutralized()`。
+- 追击/横移：`updateMovement()`。
+- 瞄准与射击：`aimGun()`、`updateLaser()`、`fireCurrentShot()`。
+
+### 如果以后换成 GLB 人物
+
+这是更大的升级，建议在完成 2～3 次代码换皮之后再做：
+
+1. 把素材放到 `public/models/`，并在 `build.mjs` 里把 `public/` 复制进 `dist/`。
+2. 从 `three/addons/loaders/GLTFLoader.js` 加载模型，esbuild 会自动打包。
+3. 用 `AnimationMixer` 播放 idle / aim / walk / death。
+4. **保留独立的隐形命中盒**，或者把命中盒绑定到骨骼。枪弹命中判定不要依赖可见网格。
+5. 继续沿用现有敌人状态机（警戒、瞄准、三连射、倒地），不要连 AI 一起重写。
+
+## 地图从哪里改
+
+主要文件：`src/world.js`
+
+地图由 `World.build()` 里的声明式调用组成，拼装顺序就是执行顺序：
+
+```js
+this.addBox({ x, z, y, w, h, d, material, edge, collide, bullet, name });
+```
+
+重点注意：
+
+- `x`、`z` 是**中心坐标**，`y` 是**底部高度**，不是中心高度。
+- 指定 `collide: true` 会自动生成 AABB 碰撞体，并默认阻挡子弹。
+- `addRailing()` 会生成视觉栏杆和“只阻挡玩家/敌人移动、不阻挡子弹”的碰撞。
+- `addAccent()` 是纯视觉红色标线。
+- `addGrid()` 是楼层网格，用来让玩家看懂高度。
+- 地面层、`3m` 露台、`6m` 天桥都是实体盒子。
+- 楼梯由一叠台阶盒子组成。当前台阶高度约 `0.2m`，玩家 `stepHeight = 0.44`，可以直接走上去；如果台阶超过这个值，就需要跳。
+
+玩家出生点：
+
+```js
+this.spawn = new THREE.Vector3(0, 0, 27);
+this.spawnYaw = 0;
+```
+
+敌人出生点和活动区域在 `src/enemies.js` 的 `ENEMY_SPECS`：
+
+```js
+{ x, z, floor, heading, accuracy, zone: [minX, maxX, minZ, maxZ], reaction }
+```
+
+改地图后至少检查：
+
+- 所有楼梯能上下，没有卡在最后一级。
+- 玩家出生点不在地图几何体内。
+- 每个敌人的 `zone` 内没有新墙/箱子把其卡死。
+- 高低层之间有可用的视线和掩体。
+- 所有新增的“看起来能走”的平台都有实体碰撞和支撑面。
+
+### 地图继续变大时，抽成数据
+
+当前 `build()` 是代码写死的地图。若以后要做 3 张以上地图，建议抽成 `src/maps/*.js`：
+
+```js
+export const atrium = {
+  spawn: [0, 0, 27],
+  walls: [...],
+  cover: [...],
+  stairs: [...],
+  enemies: [...],
+};
+```
+
+然后用一个通用的 `buildFromData(map)` 生成几何体、碰撞和敌人。这样 vibe coding 时，大多数地图修改只是在改数组，而不是改渲染逻辑。
+
+## 玩法和 UI
+
+- 玩家射击、换弹、伤害和镜头：`src/player.js`
+- 敌人状态机：`src/enemies.js`
+- 敌人子弹命中、UI 结算、菜单状态：`src/main.js`
+- HUD、主菜单、暂停、结算：`src/ui.js` + `src/index.html` + `src/style.css`
+- 程序化音效：`src/audio.js`
+- 弹道、血、枪火、弹壳：`src/effects.js`
+
+## 用 vibe coding 修改的推荐工作流
+
+### 1. 先建立可回退的基线
+
+```powershell
+git init
+git add .
+git commit -m "baseline: playable prototype"
+git checkout -b experiment/enemy-reskin
+```
+
+Cloudflare Pages 接 Git 后，每个分支会自动生成预览地址，适合“改一版看一版”。
+
+### 2. 一次只改一类东西
+
+不要在一个 prompt 里同时改人物、地图、AI、UI。建议顺序：
+
+1. 外观 / 比例 / 材质
+2. 命中盒与手感
+3. 敌人位置和地图动线
+4. 音效和 UI
+5. 性能验证
+
+### 3. 给 Agent 的 prompt 要包含四个部分
+
+1. **改动范围**：只改哪些文件/函数。
+2. **不变量**：必须保留什么（出生点、楼梯可走、命中盒、60fps、风格）。
+3. **验收标准**：什么算完成（截图、移动路线、命中效果）。
+4. **验证方式**：构建 + 浏览器测试 + 控制台零错误。
+
+#### 敌人换皮 prompt 示例
+
+```text
+只修改 src/enemies.js 的 Enemy.buildModel()、相关材质和命中盒。
+
+目标：把敌人改成“戴窄檐帽、深灰长风衣、红色内衬”的极简杀手造型，
+保持现有低多边形线条风格，不引入任何外部模型或贴图。
+
+不变量：
+- 脚底仍在 y=0，总高约 1.8m，头部命中球中心仍能对应可见头部。
+- 保留右手手枪、激光起点、现有 AI 和莫桑比克三连射。
+- 不修改地图、武器数值和 UI。
+- 保持 60fps。
+
+完成后：
+1. 运行构建；
+2. 用浏览器截图正面/侧面和近距离瞄准画面；
+3. 验证头部/躯干命中盒仍然工作；
+4. 报告改动文件和具体行。
+```
+
+#### 地图重排 prompt 示例
+
+```text
+只修改 src/world.js 的 World.build() 和 src/enemies.js 的 ENEMY_SPECS。
+
+目标：把中庭改成更狭窄的近距离交火布局，增加一段新的半层平台，
+让中央纪念碑变成有高差的环形掩体。
+
+约束：
+- 保留现有出生点区域，或把它移动到一个明显更安全的位置。
+- 地面、3m 平台、6m 天桥仍要可达；所有楼梯高度不超过玩家 stepHeight。
+- 新平台必须有实体碰撞、支撑面和可读的层级标识。
+- 敌人不能出生在几何体内，活动 zone 不能被堵死。
+- 不修改 AI、伤害规则和 UI。
+
+验收：
+- 实际走一遍所有楼梯；
+- 截图显示至少两个不同的射击高度；
+- 检查敌人视线和掩体；
+- 构建通过，控制台无错误。
+```
+
+### 4. 用“可验证性”代替纯感觉
+
+游戏内保留了调试接口 `window.__LOF`，Agent 可以用浏览器自动化：
+
+```js
+window.__LOF.debugState()
+window.__LOF.debugTeleport(0, 0, -11)
+window.__LOF.debugLook(0, -0.05)
+window.__LOF.debugAimAt(0, 'head')
+window.__LOF.debugFire()
+window.__LOF.debugNeutralizeAll()
+window.__LOF.debugDamage('body')
+```
+
+这让“人物改完还能不能爆头”“地图改完楼梯还能不能走”可以自动验证，而不是只截图看一眼。
+
+### 5. 什么时候应该停手重构
+
+当出现下面任一情况时，再做结构性重构：
+
+- 敌人种类超过 3 种，外观/数值/武器开始分叉。
+- 地图超过 3 张，或同一地图需要频繁调整。
+- 需要真实的骨骼动画或写实角色。
+- 需要多人联机、存档、服务端逻辑。
+
+在那之前，**继续在当前 Three.js 代码里做局部修改，再用 Git 分支和 Cloudflare Preview 验证**，是成本最低、反馈最快的形态。
