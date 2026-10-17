@@ -84,6 +84,7 @@ npm run serve
 ```
 LINE_OF_FIRE.html      # 最终单文件游戏（双击即玩）
 PLAY.cmd               # 启动器
+AGENTS.md              # 给 AI 编程 Agent 的项目交接说明
 DEPLOY_CLOUDFLARE.md   # Cloudflare Pages 部署说明
 MODDING.md             # 人物 / 地图修改与 vibe coding 工作流
 dist/
