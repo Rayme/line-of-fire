@@ -33,3 +33,14 @@ export function peekOffset(world, origin, right, amount, reach = 0.52) {
 export function facingRight(position, threat) {
   return new THREE.Vector3(position.z-threat.z,0,threat.x-position.x).normalize();
 }
+
+// Enemy waist bend lowers the head as weight moves onto the outside leg.
+export function enemyPeekOffset(world, origin, right, amount) {
+  const offset=right.clone().multiplyScalar(amount*0.52);
+  offset.y=-Math.abs(amount)*0.03+0.66*(Math.cos(amount*0.55)-1);
+  const fraction=sweepFraction(world,origin,offset);
+  const fitted=amount*fraction;
+  offset.copy(right).multiplyScalar(fitted*0.52);
+  offset.y=-Math.abs(fitted)*0.03+0.66*(Math.cos(fitted*0.55)-1);
+  return offset;
+}

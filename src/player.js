@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { peekOffset, sweepFraction } from './peek.js';
+import { buildSidearm } from './weapon-model.js';
+import { fitWeapon, fitReadyWeapon, viewmodelVolumes } from './weapon-collision.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -107,8 +110,14 @@ export class Player {
     this.weapon.visible = false;
 
     this.weaponHome = V(0.235, -0.205, -0.58);
-    this.weaponAds = V(0, -0.073, -0.455);
+    this.weaponAds = V(0, -0.098, -0.455);
     this.weapon.position.copy(this.weaponHome);
+    this.weaponReadyPosition=this.weapon.position.clone();
+    this.weaponReadyRotation=this.weapon.rotation.clone();
+    this.weaponRetraction=0;
+    this.weaponCompression=0;
+    this.weaponObstructed=false;
+    this.weaponEnabled=false;
 
     this.updateCamera(0);
   }
@@ -119,21 +128,17 @@ export class Player {
     const group = new THREE.Group();
     group.name = 'sidearm-viewmodel';
 
-    const metal = new THREE.MeshStandardMaterial({ color: 0x222831, roughness: 0.34, metalness: 0.78 });
-    const darkMetal = new THREE.MeshStandardMaterial({ color: 0x11151b, roughness: 0.42, metalness: 0.65 });
-    const gripMat = new THREE.MeshStandardMaterial({ color: 0x0b0e12, roughness: 0.92, metalness: 0.05 });
     const glove = new THREE.MeshStandardMaterial({ color: 0x12161c, roughness: 0.9, metalness: 0.02 });
     const edge = new THREE.LineBasicMaterial({ color: 0xd3dade, transparent: true, opacity: 0.58 });
     const edgeDim = new THREE.LineBasicMaterial({ color: 0x7f8b96, transparent: true, opacity: 0.36 });
-    const red = new THREE.MeshBasicMaterial({ color: 0xff3048, toneMapped: false });
 
-    const part = (w, h, d, x, y, z, mat = metal, edgeMat = edge, rx = 0, ry = 0, rz = 0) => {
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    const part = (w, h, d, x, y, z, mat = glove, edgeMat = edge, rx = 0, ry = 0, rz = 0) => {
+      const mesh = new THREE.Mesh(new RoundedBoxGeometry(w,h,d,1,Math.min(w,h,d)*0.16), mat);
       mesh.position.set(x, y, z);
       mesh.rotation.set(rx, ry, rz);
       mesh.renderOrder = 20;
       if (edgeMat) {
-        const lines = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry), edgeMat);
+        const lines = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry,32), edgeMat);
         lines.renderOrder = 21;
         mesh.add(lines);
       }
@@ -141,30 +146,9 @@ export class Player {
       return mesh;
     };
 
-    // slide / frame / barrel
-    const slide = part(0.085, 0.09, 0.39, 0, 0.035, -0.11, metal, edge);
-    part(0.078, 0.045, 0.31, 0, -0.028, -0.075, darkMetal, edgeDim);
-    part(0.052, 0.052, 0.07, 0, 0.018, -0.325, darkMetal, edge);
-    part(0.022, 0.022, 0.022, 0, 0.035, -0.365, red, null);
-    // slide serrations and ejection port help the silhouette read as a pistol
-    for (let i = 0; i < 4; i++) {
-      part(0.088, 0.052, 0.006, 0, 0.032, 0.035 + i * 0.016, darkMetal, edgeDim);
-    }
-    part(0.006, 0.03, 0.09, 0.043, 0.045, -0.04, darkMetal, edgeDim);
-    part(0.03, 0.012, 0.14, 0, 0.084, -0.15, metal, edge);
-    part(0.02, 0.008, 0.03, 0, 0.09, 0.07, darkMetal, edgeDim);
-
-    // grip and trigger guard
-    part(0.075, 0.205, 0.12, 0, -0.135, 0.065, gripMat, edgeDim, -0.18);
-    part(0.085, 0.12, 0.14, 0, -0.085, 0.065, gripMat, edgeDim, -0.18);
-    part(0.012, 0.07, 0.14, 0.044, -0.085, -0.035, darkMetal, edgeDim, 0.08);
-    part(0.012, 0.07, 0.14, -0.044, -0.085, -0.035, darkMetal, edgeDim, 0.08);
-    part(0.1, 0.012, 0.16, 0, -0.125, -0.04, darkMetal, edgeDim, 0.1);
-
-    // sights
-    part(0.018, 0.025, 0.024, 0, 0.092, 0.045, darkMetal, edgeDim);
-    part(0.008, 0.018, 0.01, 0, 0.101, -0.29, darkMetal, edgeDim);
-    part(0.005, 0.005, 0.004, 0, 0.106, 0.03, red, null);
+    const pistol=buildSidearm({closeUp:true}); group.add(pistol);
+    const slide=pistol.userData.slide;
+    pistol.traverse(mesh=> { if(mesh.isMesh || mesh.isLineSegments) mesh.renderOrder=mesh.isLineSegments?21:20; });
 
     // hands / sleeves — deliberately chunky so the silhouette reads at speed
     part(0.1, 0.115, 0.15, 0.015, -0.155, 0.065, glove, edgeDim, -0.16, 0.02, -0.04);
@@ -183,20 +167,22 @@ export class Player {
       toneMapped: false,
     });
     const flash = new THREE.Sprite(flashMat);
-    flash.position.set(0, 0.025, -0.4);
+    flash.position.copy(pistol.userData.muzzle);
     flash.scale.setScalar(0.44);
     flash.renderOrder = 30;
     group.add(flash);
 
     const flashLight = new THREE.PointLight(0xffcf92, 0, 5, 2);
-    flashLight.position.set(0, 0.03, -0.45);
+    flashLight.position.copy(pistol.userData.muzzle);
     group.add(flashLight);
 
-    group.userData = { slide, flash, flashMat, flashLight, slideBaseZ: slide.position.z };
+    group.userData = { slide, flash, flashMat, flashLight, slideBaseZ: slide.position.z,
+      muzzle:pistol.userData.muzzle, ejection:pistol.userData.ejection };
     return group;
   }
 
   setWeaponVisible(visible) {
+    this.weaponEnabled = visible;
     this.weapon.visible = visible;
   }
 
@@ -250,7 +236,12 @@ export class Player {
     this.weapon.position.copy(this.weaponHome);
     this.weapon.rotation.set(0.012, 0.18, 0.006);
     this.weapon.scale.setScalar(0.66);
-    this.weapon.visible = true;
+    this.weapon.visible = this.weaponEnabled = true;
+    this.weaponRetraction=0;
+    this.weaponCompression=0;
+    this.weaponObstructed=false;
+    this.weaponReadyPosition.copy(this.weapon.position);
+    this.weaponReadyRotation.copy(this.weapon.rotation);
     this.weapon.userData.slide.position.z = this.weapon.userData.slideBaseZ;
     this.weapon.userData.flashMat.opacity = 0;
     this.weapon.userData.flash.visible = false;
@@ -258,6 +249,7 @@ export class Player {
     this.updateCamera(0);
     this.ui.setAmmo(this.ammo);
     this.ui.setCondition(0);
+    this.ui.setWeaponBlocked(false);
   }
 
   start() {
@@ -493,9 +485,9 @@ export class Player {
     }
 
     this.updateADS(dt);
-    this.updateWeapon(dt);
     this.updatePeek(dt);
     this.updateCamera(dt);
+    this.updateWeapon(dt);
 
     // Fire after the camera is current, so the shot goes exactly where the
     // crosshair points on this frame.
@@ -549,7 +541,9 @@ export class Player {
   }
 
   updateWeapon(dt) {
-    if (!this.weapon.visible) return;
+    if (!this.weaponEnabled) return;
+    this.weapon.position.copy(this.weaponReadyPosition);
+    this.weapon.rotation.copy(this.weaponReadyRotation);
     const ads = this.adsT;
     const base = new THREE.Vector3().lerpVectors(this.weaponHome, this.weaponAds, ads);
     const bobAmp = (1 - ads * 0.72) * Math.min(1, this.horizontalSpeed / 5.5);
@@ -561,17 +555,52 @@ export class Player {
     const reloadT = this.reloading ? Math.sin(Math.min(1, this.reloadTimer / this.reloadDuration) * Math.PI) : 0;
 
     const target = base.clone();
-    target.x += bobX + swayX;
+    // Hands extend with the pistol and the wrists cant around the corner.
+    const peek=this.peekAmount;
+    target.x += bobX + swayX + peek*0.055*(1-ads);
+    target.y -= Math.abs(peek)*0.018*(1-ads);
+    target.z -= Math.abs(peek)*0.045;
     target.y += bobY + swayY - sprintTilt * 0.06 - reloadT * 0.15;
     target.z += this.recoil * 0.085 + sprintTilt * 0.035;
 
     this.weapon.position.lerp(target, 1 - Math.exp(-18 * dt));
     this.weapon.rotation.x = damp(this.weapon.rotation.x, 0.012 + this.recoil * 0.1 - sprintTilt * 0.22 + reloadT * 0.42, 16, dt);
     this.weapon.rotation.y = damp(this.weapon.rotation.y, 0.18 * (1 - ads) + this.lookSwayX * 0.028 + (this.sprinting ? 0.24 : 0), 13, dt);
-    this.weapon.rotation.z = damp(this.weapon.rotation.z, 0.006 - sprintTilt * 0.18 + reloadT * 0.32 + this.lookSwayX * 0.015, 11, dt);
+    this.weapon.rotation.z = damp(this.weapon.rotation.z, 0.006 - sprintTilt * 0.18 + reloadT * 0.32 + this.lookSwayX * 0.015 - peek*0.14*(1-ads*0.4), 11, dt);
+    // Keep the red dot on the camera's aim axis while the wrists cant in ADS.
+    const dot=V(0,0.148,0.064).multiplyScalar(0.66).applyEuler(this.weapon.rotation);
+    this.weapon.position.x=THREE.MathUtils.lerp(this.weapon.position.x,-dot.x,ads);
+    this.weapon.position.y=THREE.MathUtils.lerp(this.weapon.position.y,-dot.y,ads);
 
     const slideBase = this.weapon.userData.slideBaseZ;
     this.weapon.userData.slide.position.z = slideBase + this.recoil * 0.045;
+    this.weaponReadyPosition.copy(this.weapon.position);
+    this.weaponReadyRotation.copy(this.weapon.rotation);
+    this.fitWeaponPose(dt);
+  }
+
+  fitWeaponPose(dt=0) {
+    const compact=this.weaponReadyPosition.clone();
+    compact.x*=1-.55*(1-this.adsT);
+    compact.y+=.13*(1-this.adsT);
+    compact.z+=.15;
+    const ready=fitReadyWeapon(this.world,this.weapon,viewmodelVolumes,this.getEyePosition(),
+      this.weaponReadyPosition,this.weaponReadyRotation,compact,this.weaponCompression,dt);
+    this.weaponCompression=ready.amount;
+    if(ready.clear) {
+      this.weaponRetraction=0;
+      this.weaponObstructed=false;
+      this.weapon.visible=this.weaponEnabled;
+      this.ui.setWeaponBlocked(false);
+      return;
+    }
+    const result=fitWeapon(this.world,this.weapon,viewmodelVolumes,this.getEyePosition(),
+      this.weaponReadyPosition,this.weaponReadyRotation,
+      V(0,-0.14,-0.08),new THREE.Euler(-1.12,0,this.peekAmount*-0.08),this.weaponRetraction,dt);
+    this.weaponRetraction=result.amount;
+    this.weaponObstructed=result.hidden || result.amount>0.025;
+    this.weapon.visible=this.weaponEnabled && !result.hidden;
+    this.ui.setWeaponBlocked(this.weaponObstructed);
   }
 
   computeSpread() {
@@ -587,6 +616,7 @@ export class Player {
   }
 
   updateAimTarget() {
+    if(this.weaponObstructed) { this.aimPart=null; return; }
     const { origin, dir } = this.getAimRay();
     const enemies = this.callbacks.getEnemyHitMeshes();
     const targets = this.world.bulletMeshes.concat(enemies);
@@ -602,6 +632,8 @@ export class Player {
 
   tryFire() {
     if (this.reloading || this.dead || this.fireCooldown > 0) return;
+    this.fitWeaponPose();
+    if(this.weaponObstructed) return;
     if (this.ammo <= 0) {
       this.audio.emptyClick();
       this.fireCooldown = 0.25;
@@ -638,16 +670,21 @@ export class Player {
     this.raycaster.set(origin, shotDir);
     this.raycaster.far = 130;
     const hits = this.raycaster.intersectObjects(targets, false);
-    const hit = hits.length ? hits[0] : null;
+    let hit = hits.length ? hits[0] : null;
 
     this.camera.updateMatrixWorld(true);
-    const muzzle = this.weapon.localToWorld(V(0, 0.025, -0.39));
+    const muzzle = this.weapon.localToWorld(this.weapon.userData.muzzle.clone());
     let endpoint;
     if (hit) endpoint = hit.point.clone();
     else endpoint = origin.clone().addScaledVector(shotDir, 90);
 
+    // Camera aims, but a solid between the physical muzzle and target wins.
+    const muzzlePath=endpoint.clone().sub(muzzle);
+    const obstruction=this.world.raycastWorld(muzzle,muzzlePath.clone().normalize(),muzzlePath.length()-0.015);
+    if(obstruction) { hit=obstruction; endpoint=obstruction.point.clone(); }
+
     this.effects.tracer(muzzle, endpoint, 0xfff0d0, 0.07, 0.65);
-    this.effects.casing(this.weapon.localToWorld(V(0.055, 0.035, -0.14)), shotDir);
+    this.effects.casing(this.weapon.localToWorld(this.weapon.userData.ejection.clone()), shotDir);
 
     if (hit) {
       if (hit.object.userData.enemy) {
@@ -660,7 +697,7 @@ export class Player {
         if (part === 'head') this.shake = Math.min(1, this.shake + 0.18);
         this.callbacks.onEnemyHit(enemy, part, hit);
       } else {
-        this.effects.impact(hit.point);
+        this.effects.impact(hit.point,hit);
         if (Math.random() < 0.55) this.audio.bodyImpact();
         this.callbacks.onWorldHit(hit);
       }
@@ -728,6 +765,7 @@ export class Player {
   die(cause) {
     if (this.dead) return;
     this.dead = true;
+    this.ui.setWeaponBlocked(false);
     this.lean=this.peekAmount=0;
     this.leanOffset.set(0,0,0);
     this.deathCause = cause;
@@ -759,6 +797,9 @@ export class Player {
   getDebugState() {
     return {
       peek: +this.peekAmount.toFixed(3),
+      weaponRetraction: +this.weaponRetraction.toFixed(3),
+      weaponCompression: +this.weaponCompression.toFixed(3),
+      weaponObstructed: this.weaponObstructed,
       head: this.getHeadSphere().center.toArray(),
       x: +this.position.x.toFixed(2),
       y: +this.position.y.toFixed(2),

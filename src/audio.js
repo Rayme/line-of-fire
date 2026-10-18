@@ -236,14 +236,8 @@ export class AudioEngine {
   }
 
   hitmarker(head = false) {
-    if (head) {
-      this.tone({ freq: 1720, endFreq: 1580, dur: 0.09, vol: 0.07, type: 'sine' });
-      this.tone({ freq: 2580, endFreq: 2540, dur: 0.075, vol: 0.035, type: 'sine' });
-      this.noise({ dur: 0.045, vol: 0.08, freq: 1900, q: 1.2, type: 'bandpass' });
-    } else {
-      this.tone({ freq: 720, endFreq: 610, dur: 0.045, vol: 0.04, type: 'triangle' });
-      this.noise({ dur: 0.035, vol: 0.035, freq: 1500, q: 1.6, type: 'bandpass' });
-    }
+    this.tone({freq:head?125:100,endFreq:head?54:62,dur:head?.13:.09,vol:head?.1:.07,type:'sine'});
+    this.noise({dur:head?.08:.055,vol:head?.065:.045,freq:head?440:310,q:.55,type:'lowpass'});
   }
 
   bodyImpact() {
@@ -252,8 +246,9 @@ export class AudioEngine {
   }
 
   neutralized() {
-    this.tone({ freq: 90, endFreq: 38, dur: 0.32, vol: 0.13, type: 'sine' });
-    this.noise({ dur: 0.2, vol: 0.08, freq: 320, q: 0.5, type: 'lowpass', send: 0.4 });
+    this.tone({ freq: 76, endFreq: 34, dur: 0.36, vol: 0.14, type: 'sine' });
+    this.noise({ dur: 0.25, vol: 0.09, freq: 230, q: 0.5, type: 'lowpass', send: 0.12 });
+    this.lowBreath({pitch:78,dur:.35,vol:.045});
   }
 
   whiz(pan = 0, close = 1) {
@@ -265,10 +260,26 @@ export class AudioEngine {
 
   hurt(level = 1) {
     if (!this.ready) return;
-    this.tone({ freq: 90, endFreq: 32, dur: 0.4, vol: 0.4, type: 'sine' });
-    this.noise({ dur: 0.35, vol: 0.22, freq: 360, q: 0.6, type: 'lowpass', send: 0.6 });
-    this.tone({ freq: 3800 - level * 500, endFreq: 3200, dur: 0.65, vol: 0.028 + level * 0.018, type: 'sine', when: 0.02 });
-    if (level >= 2) this.tone({ freq: 55, endFreq: 40, dur: 1.1, vol: 0.2, type: 'sine', when: 0.08 });
+    this.tone({freq:92,endFreq:38,dur:.3,vol:.3,type:'sine'});
+    this.noise({dur:.28,vol:.16,freq:260,q:.5,type:'lowpass',send:.1});
+    this.lowBreath({pitch:level>=2?76:88,dur:level>=2?.48:.3,vol:.085,when:.025});
+    if(level>=2) this.tone({freq:49,endFreq:35,dur:.75,vol:.13,type:'sine',when:.08});
+  }
+
+  lowBreath({pitch=82,dur=.4,vol=.07,when=0}={}) {
+    if(!this.ready) return;
+    const t=this.time+when, voice=this.ctx.createOscillator();
+    voice.type='sawtooth';
+    voice.frequency.setValueAtTime(pitch,t);
+    voice.frequency.exponentialRampToValueAtTime(pitch*.72,t+dur);
+    const filter=this.ctx.createBiquadFilter(); filter.type='lowpass'; filter.Q.value=.45;
+    filter.frequency.setValueAtTime(360,t); filter.frequency.exponentialRampToValueAtTime(170,t+dur);
+    const gain=this.ctx.createGain();
+    gain.gain.setValueAtTime(.0001,t); gain.gain.linearRampToValueAtTime(vol,t+.025);
+    gain.gain.exponentialRampToValueAtTime(.0001,t+dur);
+    voice.connect(filter); filter.connect(gain); gain.connect(this.master);
+    voice.start(t); voice.stop(t+dur+.03);
+    this.noise({dur,vol:vol*.7,freq:300,q:.45,type:'lowpass',when,attack:.025,rate:.65});
   }
 
   heartbeat(intensity = 1) {
@@ -307,9 +318,10 @@ export class AudioEngine {
 
   death() {
     if (!this.ready) return;
-    this.tone({ freq: 74, endFreq: 28, dur: 3.0, vol: 0.22, type: 'sine', attack: 0.02, send: 0.4 });
-    this.tone({ freq: 146, endFreq: 70, dur: 2.4, vol: 0.06, type: 'triangle', send: 0.5 });
-    this.noise({ dur: 1.4, vol: 0.11, freq: 240, q: 0.5, type: 'lowpass', send: 0.5 });
+    this.tone({freq:62,endFreq:26,dur:1.65,vol:.23,type:'sine',attack:.018,send:.15});
+    this.lowBreath({pitch:70,dur:.85,vol:.095});
+    this.noise({dur:.85,vol:.12,freq:190,q:.45,type:'lowpass',send:.15});
+    this.tone({freq:52,endFreq:30,dur:.42,vol:.12,type:'sine',when:.3,attack:.012});
   }
 
   updateHeartbeat(dt, level) {

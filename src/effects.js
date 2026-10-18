@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -6,6 +8,10 @@ export class Effects {
   constructor(scene) {
     this.scene = scene;
     this.items = [];
+    this.bulletHoles = [];
+    this.maxBulletHoles = 128;
+    this.bulletHoleMesh = null;
+    this.bulletHoleMaterial = null;
   }
 
   tracer(from, to, color = 0xf2f0e8, life = 0.075, opacity = 0.6) {
@@ -72,9 +78,63 @@ export class Effects {
     this.items.push({ type: 'points', obj: points, mat, geo, velocities, life, maxLife: life, gravity });
   }
 
-  impact(point) {
+  impact(point, hit = null) {
+    if (hit?.object && hit.face) this.bulletHole(hit);
     this.burst(point, { count: 7, color: 0xffe5c4, size: 0.028, speed: 2.8, gravity: 12, life: 0.35 });
     this.burst(point, { count: 3, color: 0x9cabb6, size: 0.018, speed: 1.1, gravity: 3, life: 0.5 });
+  }
+
+  buildBulletHoleTexture() {
+    const canvas=document.createElement('canvas'); canvas.width=canvas.height=128;
+    const ctx=canvas.getContext('2d');
+    ctx.clearRect(0,0,128,128);
+    const soot=ctx.createRadialGradient(64,64,9,64,64,44);
+    soot.addColorStop(0,'rgba(5,5,6,0.9)'); soot.addColorStop(.45,'rgba(15,13,12,0.68)');
+    soot.addColorStop(1,'rgba(15,13,12,0)');
+    ctx.fillStyle=soot; ctx.fillRect(0,0,128,128);
+    ctx.beginPath();
+    for(let i=0;i<14;i++) {
+      const angle=i/14*Math.PI*2, radius=20+(i*7%13);
+      const x=64+Math.cos(angle)*radius,y=64+Math.sin(angle)*radius;
+      if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+    }
+    ctx.closePath(); ctx.fillStyle='rgba(105,100,90,0.76)'; ctx.fill();
+    ctx.strokeStyle='rgba(150,145,135,0.48)'; ctx.lineWidth=1.5; ctx.stroke();
+    for(let i=0;i<5;i++) {
+      const angle=i*2.39+.3;
+      ctx.beginPath(); ctx.moveTo(64+Math.cos(angle)*24,64+Math.sin(angle)*24);
+      ctx.lineTo(64+Math.cos(angle+.08)*37,64+Math.sin(angle+.08)*37);
+      ctx.lineTo(64+Math.cos(angle+.03)*49,64+Math.sin(angle+.03)*49);
+      ctx.strokeStyle='rgba(12,11,10,0.7)'; ctx.lineWidth=2; ctx.stroke();
+    }
+    ctx.beginPath(); ctx.ellipse(64,64,15,13,.3,0,Math.PI*2);
+    ctx.fillStyle='#060607'; ctx.fill();
+    const texture=new THREE.CanvasTexture(canvas); texture.colorSpace=THREE.SRGBColorSpace;
+    return texture;
+  }
+
+  bulletHole(hit) {
+    hit.object.updateWorldMatrix(true,false);
+    const normal=hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld));
+    const q=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,0,1),normal);
+    q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1),Math.random()*Math.PI*2));
+    const size=.14+Math.random()*.025;
+    // Clip the mark onto the actual struck triangles, including cover corners.
+    const geometry=new DecalGeometry(hit.object,hit.point.clone().addScaledVector(normal,.002),
+      new THREE.Euler().setFromQuaternion(q),new THREE.Vector3(size,size,.018));
+    if(!geometry.attributes.position.count) { geometry.dispose(); return; }
+    this.bulletHoles.push(geometry);
+    if(this.bulletHoles.length>this.maxBulletHoles) this.bulletHoles.shift().dispose();
+    const batch=mergeGeometries(this.bulletHoles);
+    if(!this.bulletHoleMaterial) this.bulletHoleMaterial=new THREE.MeshBasicMaterial({
+      map:this.buildBulletHoleTexture(),transparent:true,depthWrite:false,
+      polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4,toneMapped:false,
+    });
+    if(!this.bulletHoleMesh) {
+      this.bulletHoleMesh=new THREE.Mesh(batch,this.bulletHoleMaterial);
+      this.bulletHoleMesh.name='bullet-holes'; this.bulletHoleMesh.renderOrder=1;
+      this.scene.add(this.bulletHoleMesh);
+    } else { this.bulletHoleMesh.geometry.dispose(); this.bulletHoleMesh.geometry=batch; }
   }
 
   blood(point, direction, head = false) {
@@ -152,6 +212,11 @@ export class Effects {
   }
 
   clear() {
+    if(this.bulletHoleMesh) {
+      this.scene.remove(this.bulletHoleMesh); this.bulletHoleMesh.geometry.dispose(); this.bulletHoleMesh=null;
+    }
+    for(const geometry of this.bulletHoles) geometry.dispose();
+    this.bulletHoles=[];
     for (const item of this.items) {
       this.scene.remove(item.obj);
       if (item.geo) item.geo.dispose();

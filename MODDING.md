@@ -15,7 +15,7 @@
 
 ## 人物外形从哪里改
 
-主要文件：`src/enemies.js`
+主要文件：`src/enemies.js`；胸廓造型和固定臂长的双关节解算在 `src/character-rig.js`。
 
 ### 快速换皮
 
@@ -26,7 +26,7 @@
 - `red`：领口、领带、红色识别色。
 - `glove`：手套。
 - `edge`、`edgeDim`：线框轮廓的亮度和粗细（Three.js 的线宽实际上不会生效，主要靠颜色和透明度）。
-- `IcosahedronGeometry(0.145, 2)`：头部低多边形球体。可以换成方块、圆柱、带帽子/面罩的复合造型。
+- `headVisual`：无五官的光头立方体，墨镜和耳机挂在头部上。
 - 肩部、手臂、枪套、衣摆都是 `addMesh(...)` 生成的，可以直接加/删/改尺寸。
 
 当前敌人的身高契约：
@@ -41,10 +41,10 @@
 在 `buildModel()` 后半段有：
 
 ```js
-addHit(new THREE.SphereGeometry(0.19, 10, 8), 'head', 0, 1.66, 0);
-addHit(new THREE.BoxGeometry(0.58, 0.8, 0.36), 'body', 0, 1.15, 0);
-addHit(new THREE.BoxGeometry(0.18, 0.85, 0.25), 'limb', -0.13, 0.43, 0);
-addHit(new THREE.BoxGeometry(0.18, 0.85, 0.25), 'limb', 0.13, 0.43, 0);
+addHit(new THREE.BoxGeometry(0.26, 0.26, 0.28), 'head', 0, 1.66, -0.005);
+addHit(new THREE.BoxGeometry(0.43, 0.47, 0.32), 'body', 0, 1.24, 0);
+addHit(new THREE.BoxGeometry(0.32, 0.24, 0.28), 'body', 0, 0.96, 0);
+// 手臂命中盒分别挂在 shoulder / elbow 上，腿部挂在 hip / knee 上。
 ```
 
 这些是**不可见命中盒**，枪弹射线命中的是它们，而不是可见模型。改身体比例、身高、头部位置时，必须同步修改：
@@ -66,7 +66,9 @@ addHit(new THREE.BoxGeometry(0.18, 0.85, 0.25), 'limb', 0.13, 0.43, 0);
 - Q/E 探身与碰撞限制：`src/player.js` 的 `updatePeek()` 与 `src/peek.js`；敌人通过 `leanPivot` 同步上身、枪口和命中盒，`src/tactics.js` 中的 `findCover()` 选择左右探身角度。
 - 瞄准与射击：`aimGun()`、`updateLaser()`、`fireCurrentShot()`。
 - 警戒/举枪/下蹲/迈步：`animateIdle()`、`updateArms()`；上身、膝关节、手臂和命中盒共享变换，改动作时也要检查动态的 `getHeadSphere()` / `getChestPoint()`。
+- 手臂链为 `shoulder → elbow → wrist`，上臂 0.32 m、前臂 0.30 m。垂枪时左手放在体侧；举枪时先前送再合拢。修改握枪位置时，需验证整个过渡过程的臂长、衣服间距和手部贴合。
 - 掩体行为：`updateMovement()`、`retreatToCover()`；`src/tactics.js` 从实体碰撞体中选取隐藏点和探出点，并检查通路与射界。`coverPhase` 可通过调试接口查看。
+- 枪被近处掩体挡住时，`recoverBlockedFire()` 最多向外调整两次，每次 0.26 m；仍无射界则 `abandonCover()`，该掩体在 15 秒内不再被选择。暴露状态长期没有射击进展也会放弃。不能通过取消枪械碰撞或强制穿墙射击来解决停滞。
 
 ### 如果以后换成 GLB 人物
 
@@ -83,6 +85,10 @@ addHit(new THREE.BoxGeometry(0.18, 0.85, 0.25), 'limb', 0.13, 0.43, 0);
 主要文件：`src/world.js`
 
 默认酒店关卡在 `src/hotel.js` 的 `buildHotel()` 中构造；`HOTEL_ROUTE` 定义主要步行路线与出口距离，`navigationNodes` 用于同楼层追击绕障碍，`enemySpecs` 包含十六名守卫和 `aggression` 参数，`exit` 是 6 m 楼层的真实胜利触发区域。900 号起始客房通过转角玄关遮挡开局视线，走廊宽度为 6 m；`furnishings()` 创建床、电视和家具，细小装饰按材质合并为实例，地毯与电视画面由 Canvas 生成并随单文件离线运行。调整布局时需一起检查这些数据。旧内区保留在 `World.build()`，可从标题页切换。
+
+酒店的 `cover()` 生成 1.22 m 边柜与 2.3 m 左右的装饰隔断柜，保留原通道位置。柜面使用顶点颜色，饰条按材质合并；实体柜面同时用于碰撞、视线和弹孔，不能用大块装饰面盖住真实的子弹命中面。
+
+玩家的 `fitWeaponPose()` 会先通过 `fitReadyWeapon()` 尝试抬枪、缩臂的紧凑射击姿势，再回退到收枪。不要因为袖口碰到矮柜就直接禁射，也不能让枪身穿过柜体；`setWeaponBlocked()` 仅在真正无法保持射击姿势时显示枪口受阻提示。
 
 地图由 `World.build()` 里的声明式调用组成，拼装顺序就是执行顺序：
 

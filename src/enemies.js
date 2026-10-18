@@ -1,6 +1,10 @@
 import * as THREE from 'three';
-import { findCover } from './tactics.js';
-import { peekOffset, sweepFraction } from './peek.js';
+import { findCover, clearPosition, clearRoute } from './tactics.js';
+import { solveArm, chestGeometry } from './character-rig.js';
+import { enemyPeekOffset, sweepFraction } from './peek.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { buildSidearm } from './weapon-model.js';
+import { fitWeapon, sidearmVolumes } from './weapon-collision.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -139,6 +143,10 @@ export class Enemy {
     this.pursuitPath = [];
     this.pursuitGoal = null;
     this.pursuitTimer = 0;
+    this.rejectedCover = new Map();
+    this.peekAdjustments = 0;
+    this.coverStallTime = 0;
+    this.fireBlockedSince = null;
 
     this.root = new THREE.Group();
     this.root.position.copy(this.position);
@@ -162,14 +170,16 @@ export class Enemy {
   }
 
   buildModel() {
-    const suit = new THREE.MeshStandardMaterial({ color: 0x2b3643, roughness: 0.82, metalness: 0.12, flatShading: true });
-    const suitLight = new THREE.MeshStandardMaterial({ color: 0x414d5b, roughness: 0.74, metalness: 0.16, flatShading: true });
-    const skin = new THREE.MeshStandardMaterial({ color: 0xd3cebd, roughness: 0.66, metalness: 0.03, flatShading: true });
+    const variant=(parseInt(this.id.replace(/\D/g,''),10)||0)%3;
+    const suit = new THREE.MeshStandardMaterial({ color: [0x202936,0x272a31,0x253039][variant], roughness: 0.92, metalness: 0.02, flatShading: true });
+    const suitLight = new THREE.MeshStandardMaterial({ color: [0x374555,0x41434a,0x3b4a50][variant], roughness: 0.84, metalness: 0.04, flatShading: true });
+    const skin = new THREE.MeshStandardMaterial({ color: [0xbfb09c,0xc9b9a6,0xa89887][variant], roughness: 0.86, metalness: 0.0, flatShading: true });
     const glove = new THREE.MeshStandardMaterial({ color: 0x0c0f13, roughness: 0.9, metalness: 0.02 });
-    const gunMetal = new THREE.MeshStandardMaterial({ color: 0x252b33, roughness: 0.36, metalness: 0.75 });
+    const shirt = new THREE.MeshStandardMaterial({color:0xbec1bb,roughness:0.95});
+    const trim = new THREE.MeshStandardMaterial({color:0x707985,roughness:0.45,metalness:0.65});
     const red = new THREE.MeshBasicMaterial({ color: 0xff3048, toneMapped: false });
-    const edge = new THREE.LineBasicMaterial({ color: 0xb2bec7, transparent: true, opacity: 0.5, depthWrite: false });
-    const edgeDim = new THREE.LineBasicMaterial({ color: 0x64727e, transparent: true, opacity: 0.34, depthWrite: false });
+    const edge = new THREE.LineBasicMaterial({ color: 0xb2bec7, transparent: true, opacity: 0.36, depthWrite: false });
+    const edgeDim = new THREE.LineBasicMaterial({ color: 0x64727e, transparent: true, opacity: 0.22, depthWrite: false });
     this.materials = { suit, suitLight, skin, edge, edgeDim, red };
 
     const addMesh = (geo, mat, x, y, z, edgeMat = edge, parent = this.upperBody) => {
@@ -185,60 +195,79 @@ export class Enemy {
       }
       return m;
     };
+    const bevel=(w,h,d,r=0.015)=>new RoundedBoxGeometry(w,h,d,1,r);
+    const detail=(w,h,d,x,y,z,mat=glove,parent=this.upperBody)=>addMesh(new THREE.BoxGeometry(w,h,d),mat,x,y,z,null,parent);
+    const lapel=(side,mat,x,y,z) => {
+      const shape=new THREE.Shape();
+      shape.moveTo(-0.06*side,0.14); shape.lineTo(0.065*side,0.07);
+      shape.lineTo(0.018*side,-0.13); shape.lineTo(-0.035*side,-0.02); shape.closePath();
+      return addMesh(new THREE.ExtrudeGeometry(shape,{depth:0.012,bevelEnabled:false}),mat,x,y,z,edgeDim);
+    };
 
     // feet / legs
     this.legs = [-1, 1].map(side => {
       const hip = new THREE.Group(); hip.position.set(side * 0.13, 0.86, 0); this.visual.add(hip);
-      addMesh(new THREE.BoxGeometry(0.17, 0.42, 0.22), suit, 0, -0.21, 0, edge, hip);
+      addMesh(bevel(0.17, 0.42, 0.22), suit, 0, -0.21, 0, edgeDim, hip);
       const knee = new THREE.Group(); knee.position.y = -0.42; hip.add(knee);
-      addMesh(new THREE.BoxGeometry(0.16, 0.4, 0.21), suit, 0, -0.2, 0, edge, knee);
-      const shoe = addMesh(new THREE.BoxGeometry(0.18, 0.1, 0.32), suitLight, 0, -0.4, 0, edgeDim, knee);
+      addMesh(bevel(0.16, 0.4, 0.21), suit, 0, -0.2, 0, edgeDim, knee);
+      const shoe = addMesh(bevel(0.18, 0.1, 0.32,0.023), glove, 0, -0.4, 0, edgeDim, knee);
+      detail(0.175,0.018,0.30,0,-0.032,0,trim,shoe);
       return { hip, knee, shoe, side };
     });
 
     // torso
-    this.torso = addMesh(new THREE.CapsuleGeometry(0.225, 0.32, 3, 8), suitLight, 0, 1.17, 0, edge);
+    this.torso = addMesh(chestGeometry(), suitLight, 0, 1.24, 0, edge);
+    this.abdomen = addMesh(bevel(0.30,0.23,0.26,0.025),suit,0,0.96,0,edgeDim);
+    // Pelvis/coat follow weight transfer without tilting the legs as one slab.
+    this.pelvis = new THREE.Group(); this.visual.add(this.pelvis);
+    const pelvisPart=(mesh)=> { this.pelvis.add(mesh); return mesh; };
     // coat tails
-    this.coatTail = addMesh(new THREE.BoxGeometry(0.42, 0.42, 0.05), suit, 0, 0.85, 0.12, edgeDim);
-    addMesh(new THREE.BoxGeometry(0.25, 0.13, 0.28), suit, 0, 0.87, 0, edgeDim);
+    this.coatTail = pelvisPart(addMesh(bevel(0.42, 0.42, 0.05,0.015), suit, 0, 0.85, 0.12, edgeDim));
+    pelvisPart(addMesh(bevel(0.35, 0.13, 0.28), suit, 0, 0.87, 0, edgeDim));
+    pelvisPart(detail(0.37,0.045,0.29,0,0.91,0,glove));
+    pelvisPart(detail(0.045,0.036,0.014,0,0.91,-0.151,trim));
+    pelvisPart(detail(0.10,0.15,0.055,0.23,0.79,0.075,glove));
+    // Shirt opening, folded lapels and a slim red tie replace the red neck block.
+    detail(0.155,0.30,0.012,0,1.31,-0.151,shirt);
+    lapel(-1,suit,-0.105,1.33,-0.172); lapel(1,suit,0.105,1.33,-0.172);
+    detail(0.11,0.012,0.014,-0.12,1.21,-0.16,glove);
+    detail(0.045,0.02,0.015,-0.12,1.23,-0.16,this.elite?red:shirt);
+    detail(0.007,0.105,0.014,0.04,1.02,-0.159,glove);
+    detail(0.022,0.018,0.016,0.04,1.12,-0.16,trim);
 
     // shoulders and arms
-    addMesh(new THREE.BoxGeometry(0.16, 0.15, 0.24), suitLight, -0.3, 1.4, 0, edge);
-    addMesh(new THREE.BoxGeometry(0.16, 0.15, 0.24), suitLight, 0.3, 1.4, 0, edge);
-    this.arms = [-1, 1].map(side => ({
-      side,
-      upper: addMesh(new THREE.BoxGeometry(0.13, 1, 0.14), suit, 0, 0, 0, edge),
-      fore: addMesh(new THREE.BoxGeometry(0.12, 1, 0.13), suit, 0, 0, 0, edge),
-      hand: addMesh(new THREE.BoxGeometry(0.1, 0.11, 0.12), glove, 0, 0, 0, edgeDim),
-    }));
+    this.arms = [-1, 1].map(side => {
+      const shoulder=new THREE.Group(); shoulder.position.set(side*.29,1.4,0); this.upperBody.add(shoulder);
+      const elbow=new THREE.Group(); elbow.position.y=-.32; shoulder.add(elbow);
+      const wrist=new THREE.Group(); wrist.position.y=-.30; elbow.add(wrist);
+      addMesh(bevel(.14,.14,.21,.025),suitLight,0,-.018,0,edgeDim,shoulder);
+      const upper=addMesh(bevel(.112,.32,.125),suit,0,-.16,0,edgeDim,shoulder);
+      addMesh(bevel(.113,.09,.122,.02),suit,0,0,0,edgeDim,elbow);
+      const fore=addMesh(bevel(.098,.30,.112),suitLight,0,-.15,0,edgeDim,elbow);
+      const hand=addMesh(bevel(.082,.095,.10),glove,0,0,0,edgeDim,wrist);
+      return {side,shoulder,elbow,wrist,upper,fore,hand,upperLength:.32,foreLength:.30};
+    });
 
-    // head and red collar
-    this.headVisual = addMesh(new THREE.IcosahedronGeometry(0.145, 2), skin, 0, 1.66, -0.005, edge);
+    // Bald, featureless cube with sunglasses; accessories follow the head on lean/death.
+    this.headVisual = addMesh(new THREE.BoxGeometry(0.25,0.25,0.25), skin, 0, 1.66, -0.005, edgeDim);
+    for(const side of [-1,1]) {
+      addMesh(bevel(0.096,0.051,0.016,0.004),glove,side*0.055,0.025,-0.132,null,this.headVisual);
+      detail(0.009,0.013,0.15,side*0.128,0.035,-0.055,glove,this.headVisual);
+    }
+    detail(0.019,0.012,0.016,0,0.034,-0.132,glove,this.headVisual);
+    detail(0.023,0.046,0.03,-0.137,-0.005,0.008,glove,this.headVisual);
     addMesh(new THREE.CylinderGeometry(0.075, 0.09, 0.13, 6), skin, 0, 1.53, 0, edgeDim);
-    const collar = addMesh(new THREE.BoxGeometry(0.3, 0.07, 0.26), red, 0, 1.48, 0, null);
-    collar.material = red;
-    // tie accent
-    addMesh(new THREE.BoxGeometry(0.035, 0.3, 0.015), red, 0, 1.24, -0.235, null);
+    lapel(-1,shirt,-0.038,1.43,-0.154).scale.set(0.55,0.35,1);
+    lapel(1,shirt,0.038,1.43,-0.154).scale.set(0.55,0.35,1);
+    detail(0.035,0.037,0.018,0,1.445,-0.17,red);
+    detail(0.028,0.21,0.015,0,1.31,-0.171,red);
 
     // right hand / sidearm
-    const gun = new THREE.Group();
+    const gun = buildSidearm();
+    gun.scale.setScalar(0.52);
     gun.position.set(0.25, 1.22, -0.25);
     this.upperBody.add(gun);
     this.gun = gun;
-
-    const gunPart = (w, h, d, x, y, z, edgeMat = edge) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), gunMetal);
-      m.position.set(x, y, z);
-      m.castShadow = true;
-      const lines = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), edgeMat);
-      m.add(lines);
-      gun.add(m);
-      return m;
-    };
-    gunPart(0.055, 0.065, 0.29, 0, 0.02, -0.14);
-    gunPart(0.05, 0.045, 0.21, 0, -0.02, -0.1);
-    gunPart(0.055, 0.14, 0.08, 0, -0.085, 0.015, edgeDim);
-    gunPart(0.07, 0.06, 0.11, 0.012, -0.02, -0.28, edgeDim);
 
     // muzzle flash
     const flashCanvas = document.createElement('canvas');
@@ -264,11 +293,11 @@ export class Enemy {
       toneMapped: false,
     });
     this.muzzleFlash = new THREE.Sprite(flashMat);
-    this.muzzleFlash.position.set(0, 0.015, -0.37);
+    this.muzzleFlash.position.copy(gun.userData.muzzle);
     this.muzzleFlash.scale.setScalar(0.28);
     gun.add(this.muzzleFlash);
     this.muzzleLight = new THREE.PointLight(0xffc47d, 0, 6, 2);
-    this.muzzleLight.position.set(0, 0.02, -0.4);
+    this.muzzleLight.position.copy(gun.userData.muzzle);
     gun.add(this.muzzleLight);
 
     // ---- invisible hitboxes ----
@@ -283,15 +312,17 @@ export class Enemy {
       this.hitMeshes.push(m);
       return m;
     };
-    addHit(new THREE.SphereGeometry(0.19, 10, 8), 'head', 0, 1.66, 0);
-    addHit(new THREE.BoxGeometry(0.58, 0.8, 0.36), 'body', 0, 1.15, 0);
+    addHit(new THREE.BoxGeometry(0.26,0.26,0.28), 'head', 0, 1.66, -0.005);
+    addHit(new THREE.BoxGeometry(0.43,0.47,0.32), 'body', 0, 1.24, 0);
+    addHit(new THREE.BoxGeometry(0.32,0.24,0.28), 'body', 0, 0.96, 0);
+    addHit(new THREE.BoxGeometry(0.37,0.16,0.30), 'body', 0,0.87,0,this.pelvis);
     for (const leg of this.legs) {
       addHit(new THREE.BoxGeometry(0.18, 0.42, 0.25), 'limb', 0, -0.21, 0, leg.hip);
       addHit(new THREE.BoxGeometry(0.18, 0.4, 0.25), 'limb', 0, -0.2, 0, leg.knee);
     }
     for (const arm of this.arms) {
-      arm.upperHit = addHit(new THREE.BoxGeometry(0.15, 1, 0.16), 'limb', 0, 0, 0);
-      arm.foreHit = addHit(new THREE.BoxGeometry(0.14, 1, 0.15), 'limb', 0, 0, 0);
+      arm.upperHit = addHit(new THREE.BoxGeometry(0.12,.32,0.135), 'limb', 0,-.16,0,arm.shoulder);
+      arm.foreHit = addHit(new THREE.BoxGeometry(0.108,.30,0.122), 'limb', 0,-.15,0,arm.elbow);
     }
 
     this.headHitbox = this.hitMeshes[0];
@@ -375,6 +406,13 @@ export class Enemy {
     const dz = this.lastKnown.z - this.position.z;
     const targetYaw = yawToFace(dx, dz);
     this.updateMovement(dt);
+    // Evaluate fire permission using this frame's facing, crouch and raised
+    // weapon, not the previous frame's lowered/hidden pose.
+    this.yaw=dampAngle(this.yaw,targetYaw,this.state==='aim'||this.state==='burst'?8.5:3.2,dt);
+    this.root.rotation.y=this.yaw;
+    this.animateIdle(dt);
+    this.aimGun(this.weaponRaise>0.3?this.getAimPoint(this.burstQueue[0]||'body'):this.getSceneForwardPoint(2.4,0.25));
+    this.updateArms();
 
     // Combat state machine.
     if (this.state === 'guard') {
@@ -402,8 +440,12 @@ export class Enemy {
             this.state = 'recover';
             this.recoverTimer = 0.9 + Math.random() * 0.7;
           } else {
-            this.fireCurrentShot();
-            if (this.burstQueue.length === 0) {
+            const fired=this.fireCurrentShot();
+            if (this.state !== 'burst') {
+              this.shotTimer=0;
+            } else if (!fired) {
+              this.shotTimer=0.06;
+            } else if (this.burstQueue.length === 0) {
               this.state = 'recover';
               this.recoverTimer = 1.35 + Math.random() * 1.15;
             } else {
@@ -435,17 +477,8 @@ export class Enemy {
       }
     }
 
-    // Face the player / last known position.
-    this.yaw = dampAngle(this.yaw, targetYaw, this.state === 'aim' || this.state === 'burst' ? 8.5 : 3.2, dt);
-    this.root.rotation.y = this.yaw;
-
-    // Aim pose and laser.
-    this.aimTargetPart = this.burstQueue[0] || (this.state === 'recover' ? 'body' : 'body');
-    const aimPoint = this.getAimPoint(this.aimTargetPart);
-    this.animateIdle(dt);
-    this.aimGun(this.weaponRaise > 0.3 ? aimPoint : this.getSceneForwardPoint(2.4, 0.25));
-    this.updateArms();
-    this.root.updateMatrixWorld(true);
+    this.aimTargetPart=this.burstQueue[0]||'body';
+    const aimPoint=this.getAimPoint(this.aimTargetPart);
 
     let laserStrength = 0;
     if (!this.coverBlocksFire() && (this.visiblePlayer || this.canSuppress())) {
@@ -497,56 +530,70 @@ export class Enemy {
     this.lean+=(wantsLean-this.lean)*(1-Math.exp(-12*dt));
     const base=this.position.clone().add(V(0,1.66-this.crouchT*0.78,0));
     const right=V(Math.cos(this.yaw),0,-Math.sin(this.yaw));
-    const offset=peekOffset(this.world,base,right,this.lean);
-    const amount=offset.dot(right)/0.52, angle=-amount*0.16;
-    // The head, arms, gun and invisible hitboxes inherit the same waist lean.
+    const offset=enemyPeekOffset(this.world,base,right,this.lean);
+    const amount=offset.dot(right)/0.52, angle=-amount*0.55;
+    this.poseLean=amount;
+    // Bend from the waist instead of translating a nearly upright torso off
+    // the legs. Keep the same lateral head reach used by cover selection.
     this.leanPivot.rotation.z=angle;
     this.leanPivot.position.set(amount*0.52+0.66*Math.sin(angle),
-      1-this.crouchT*0.78+offset.y+0.66*(1-Math.cos(angle)),0);
+      1-this.crouchT*0.78-Math.abs(amount)*0.03,0);
+    this.pelvis.position.set(this.leanPivot.position.x,-this.crouchT*0.78-Math.abs(amount)*0.03,0);
     this.coatTail.scale.y = 1 - this.crouchT * 0.75;
     this.coatTail.position.y = 0.85 + this.crouchT * 0.16;
     this.chestHitbox.scale.y = 1 - this.crouchT * 0.1;
     const raised = this.alerted && !this.player.dead && !this.coverBlocksFire() &&
       (this.state === 'aim' || this.state === 'burst') ? 1 : 0;
-    this.weaponRaise += (raised - this.weaponRaise) * (1 - Math.exp(-10 * dt));
-    this.gun.position.lerpVectors(V(0.23, 0.91, -0.17), V(0.16, 1.38, -0.43), this.weaponRaise);
+    this.weaponRaise += (raised - this.weaponRaise) * (1 - Math.exp(-16 * dt));
+    const low=this.alerted?V(.16,1.08,-.27):V(.34,.84,-.09);
+    this.gun.position.lerpVectors(low,V(.07,1.37,-.35),this.weaponRaise);
+    this.gun.position.x=THREE.MathUtils.lerp(low.x,.07,THREE.MathUtils.smoothstep(this.weaponRaise,.15,.65));
+    this.gun.position.y=THREE.MathUtils.lerp(low.y,1.37,THREE.MathUtils.smoothstep(this.weaponRaise,0,.8));
+    this.gun.position.z=THREE.MathUtils.lerp(low.z,-.35,THREE.MathUtils.smoothstep(this.weaponRaise,0,.6));
+    const peek=amount;
+    this.gun.position.x+=peek*0.015;
+    this.gun.position.z-=Math.abs(peek)*0.01;
+    this.gunReadyPosition=this.gun.position.clone();
     this.walkCycle += dt * this.moveSpeed * 5;
     for (const leg of this.legs) {
       const phase = this.walkCycle + (leg.side < 0 ? 0 : Math.PI);
       const stride = Math.min(1, this.moveSpeed) * (1 - this.crouchT);
       const footZ = Math.sin(phase) * 0.18 * stride;
       const footY = 0.05 + Math.max(0, Math.cos(phase)) * 0.08 * stride;
-      leg.hip.position.y = 0.86 - this.crouchT * 0.62;
-      const vertical = leg.hip.position.y - footY;
-      const distance = Math.min(0.819, Math.hypot(vertical, footZ));
-      const safeAcos = value => Math.acos(Math.max(-1, Math.min(1, value)));
-      leg.hip.rotation.x = Math.atan2(-footZ, vertical) + safeAcos((0.42 ** 2 + distance ** 2 - 0.4 ** 2) / (2 * 0.42 * distance));
-      leg.knee.rotation.x = -safeAcos((distance ** 2 - 0.42 ** 2 - 0.4 ** 2) / (2 * 0.42 * 0.4));
-      leg.shoe.rotation.x = -(leg.hip.rotation.x + leg.knee.rotation.x);
+      leg.hip.position.set(leg.side*0.13+this.pelvis.position.x,
+        0.86-this.crouchT*0.62-Math.abs(amount)*0.03,0);
+      const ankle=V(leg.side*(0.13+Math.abs(amount)*0.09)+amount*0.08,footY,footZ);
+      const axis=ankle.clone().sub(leg.hip.position);
+      const distance=Math.min(0.819,axis.length()); axis.normalize();
+      const along=(0.42**2-0.4**2+distance**2)/(2*distance);
+      const bend=V(0,0,-1).addScaledVector(axis,axis.z).normalize();
+      const knee=leg.hip.position.clone().addScaledVector(axis,along)
+        .addScaledVector(bend,Math.sqrt(Math.max(0,0.42**2-along**2)));
+      leg.hip.quaternion.setFromUnitVectors(V(0,-1,0),knee.clone().sub(leg.hip.position).normalize());
+      const shin=new THREE.Quaternion().setFromUnitVectors(V(0,-1,0),ankle.clone().sub(knee).normalize());
+      leg.knee.quaternion.copy(leg.hip.quaternion).invert().multiply(shin);
+      leg.shoe.quaternion.copy(shin).invert();
     }
   }
 
   updateArms() {
     this.root.updateMatrixWorld(true);
-    const up = V(0, 1, 0);
-    const segment = (mesh, hit, from, to) => {
-      const direction = to.clone().sub(from);
-      mesh.position.copy(from).add(to).multiplyScalar(0.5);
-      mesh.scale.y = direction.length();
-      mesh.quaternion.setFromUnitVectors(up, direction.normalize());
-      hit.position.copy(mesh.position); hit.quaternion.copy(mesh.quaternion); hit.scale.copy(mesh.scale);
-    };
+    const support=THREE.MathUtils.smoothstep(this.weaponRaise,0.12,0.75);
     for (const arm of this.arms) {
-      const shoulder = V(arm.side * 0.3, 1.4, 0);
-      const grip = this.upperBody.worldToLocal(this.gun.localToWorld(V(arm.side < 0 ? -0.065 : 0.006, -0.075, arm.side < 0 ? -0.05 : 0.015)));
-      const axis = grip.clone().sub(shoulder).normalize();
-      const bend = V(arm.side * 0.6, -1, 0.1);
-      bend.addScaledVector(axis, -bend.dot(axis)).normalize();
-      const offset = Math.sqrt(Math.max(0.004, 0.3 ** 2 - shoulder.distanceToSquared(grip) / 4));
-      const elbow = shoulder.clone().add(grip).multiplyScalar(0.5).addScaledVector(bend, offset);
-      segment(arm.upper, arm.upperHit, shoulder, elbow);
-      segment(arm.fore, arm.foreHit, elbow, grip);
-      arm.hand.position.copy(grip); arm.hand.quaternion.copy(this.gun.quaternion);
+      const grip=this.upperBody.worldToLocal(this.gun.localToWorld(this.gun.userData.grips[arm.side<0?0:1].clone()));
+      const relaxed=V(arm.side*.32,0.79,-.025);
+      const target=grip.clone();
+      if(arm.side<0) {
+        // Bring the support hand forward before it crosses the waist.
+        target.set(
+          THREE.MathUtils.lerp(relaxed.x,grip.x,THREE.MathUtils.smoothstep(support,.3,1)),
+          THREE.MathUtils.lerp(relaxed.y,grip.y,THREE.MathUtils.smoothstep(support,0,.65)),
+          THREE.MathUtils.lerp(relaxed.z,grip.z,THREE.MathUtils.smoothstep(support,0,.6)));
+      }
+      const freeRotation=new THREE.Quaternion().setFromEuler(new THREE.Euler(-.06,0,arm.side*.08));
+      const rotation=arm.side>0?this.gun.quaternion:freeRotation.slerp(this.gun.quaternion,support);
+      // Elbows remain outboard and forward of the jacket as hands come up.
+      solveArm(arm,target,V(arm.side*2,-.45,-.65),rotation);
     }
     this.root.updateMatrixWorld(true);
   }
@@ -662,6 +709,40 @@ export class Enemy {
     this.blockedTimer = 0;
   }
 
+  abandonCover() {
+    if(this.cover?.box) this.rejectedCover.set(this.cover.box,this.time+15);
+    this.cover=null; this.coverPath=[]; this.coverPhase='none';
+    this.coverDecisionTimer=1.5; this.blockedTimer=0; this.coverStallTime=0;
+    this.fireBlockedSince=null;
+    this.state=this.visiblePlayer?'aim':'search';
+    this.aimTimer=.45; this.searchTimer=2.4;
+    this.burstQueue=['body','body','head'];
+  }
+
+  recoverBlockedFire() {
+    if(this.fireBlockedSince===null) this.fireBlockedSince=this.time;
+    // Allow the draw / crouch / lean transition to settle before changing plan.
+    if(this.time-this.fireBlockedSince<.65) return;
+    if(this.cover) {
+      if(this.peekAdjustments<2 && this.coverPhase==='exposed') {
+        const right=V(Math.cos(this.yaw),0,-Math.sin(this.yaw));
+        const point=this.cover.peek.clone().addScaledVector(right,(this.cover.lean||1)*.26);
+        this.peekAdjustments++;
+        if(point.x>=this.zone[0] && point.x<=this.zone[1] && point.z>=this.zone[2] && point.z<=this.zone[3] &&
+          clearPosition(this.world,point,this.radius) && clearRoute(this.world,this.position,point,this.radius)) {
+          this.cover.peek.copy(point); this.coverPath=[point.clone()]; this.coverPhase='peeking';
+          this.state='aim'; this.aimTimer=.45; this.fireBlockedSince=null;
+          return;
+        }
+      }
+      this.abandonCover();
+    } else {
+      // Local movement resumes in recover, so a blocked pistol cannot freeze
+      // an enemy in a burst indefinitely even away from a chosen cover.
+      this.state='recover'; this.recoverTimer=.35; this.fireBlockedSince=null;
+    }
+  }
+
   pursue(dt) {
     this.pursuitTimer -= dt;
     if (this.pursuitTimer <= 0 || !this.pursuitGoal || this.pursuitGoal.distanceTo(this.lastKnown) > 1.2) {
@@ -676,6 +757,10 @@ export class Enemy {
   updateMovement(dt) {
     this.moveSpeed = 0;
     this.coverDecisionTimer -= dt;
+    if(this.cover && this.coverPhase==='exposed') {
+      this.coverStallTime+=dt;
+      if(this.coverStallTime>7) this.abandonCover();
+    }
     if (this.staggerTimer > 0.2) return;
     const distance = Math.hypot(this.lastKnown.x-this.position.x,this.lastKnown.z-this.position.z);
     if (this.aggression && this.state !== 'burst' &&
@@ -686,14 +771,14 @@ export class Enemy {
       this.pursue(dt); return;
     }
     if (this.cover && ((!this.visiblePlayer && this.sinceSeen > 6 && this.coverPhase === 'exposed' && this.coverTimer > 0.5) || this.blockedTimer > 0.65)) {
-      this.cover = null; this.coverPhase = 'none'; this.coverPath = [];
-      this.coverDecisionTimer = 1.3; this.blockedTimer = 0;
-      this.state = 'search'; this.searchTimer = 2.4;
+      this.abandonCover();
     }
     if (!this.cover && this.coverDecisionTimer <= 0 && this.state !== 'burst' && this.hasVisualMemory) {
       this.coverDecisionTimer = 1.5 + Math.random() * 0.5;
-      this.cover = findCover(this.world, this.position, this.lastKnownHead, this.zone, this.radius);
+      for(const [box,until] of this.rejectedCover) if(until<=this.time) this.rejectedCover.delete(box);
+      this.cover = findCover(this.world, this.position, this.lastKnownHead, this.zone, this.radius,this.rejectedCover);
       if (this.cover) {
+        this.peekAdjustments=0; this.coverStallTime=0; this.fireBlockedSince=null;
         this.coverPhase = 'moving'; this.coverPath = this.cover.path.map(p => p.clone());
         this.state = 'recover'; this.recoverTimer = 0.5;
       }
@@ -758,7 +843,7 @@ export class Enemy {
   getHeadSphere(target = new THREE.Sphere()) {
     this.root.updateMatrixWorld(true);
     this.headHitbox.getWorldPosition(target.center);
-    target.radius = 0.19;
+    target.radius = 0.23;
     return target;
   }
 
@@ -769,6 +854,7 @@ export class Enemy {
 
   aimGun(targetWorld) {
     if (!this.gun || !this.gun.parent) return;
+    if(this.gunReadyPosition) this.gun.position.copy(this.gunReadyPosition);
     const parent = this.gun.parent;
     parent.updateWorldMatrix(true, false);
     const localTarget = parent.worldToLocal(targetWorld.clone());
@@ -780,11 +866,17 @@ export class Enemy {
     this.gun.rotation.order = 'YXZ';
     this.gun.rotation.x = pitch + this.recoilKick * 0.25;
     this.gun.rotation.y = yaw;
-    this.gun.rotation.z = this.recoilKick * 0.06;
+    // Counter-roll the wrists so the pistol stays steadier than the torso.
+    this.gun.rotation.z = this.recoilKick * 0.06 + (this.poseLean || 0)*0.36;
+    const result=fitWeapon(this.world,this.gun,sidearmVolumes,this.getHeadSphere().center,
+      this.gun.position.clone(),this.gun.rotation.clone(),
+      V(0.14,1.11,-0.19),new THREE.Euler(1.15,0,0,'YXZ'));
+    this.weaponObstructed=result.hidden || result.amount>0.025;
+    this.gun.visible=!result.hidden;
   }
 
   updateLaser(strength, aimPoint) {
-    if (!aimPoint || strength <= 0.01) {
+    if (this.weaponObstructed || !aimPoint || strength <= 0.01) {
       this.laserMat.opacity += (0 - this.laserMat.opacity) * 0.22;
       if (this.laserMat.opacity < 0.01) this.laser.visible = false;
       return;
@@ -809,20 +901,25 @@ export class Enemy {
 
   getMuzzleWorld() {
     this.root.updateMatrixWorld(true);
-    return this.gun.localToWorld(V(0, 0.015, -0.4));
+    return this.gun.localToWorld(this.gun.userData.muzzle.clone());
   }
 
   fireCurrentShot() {
-    if (this.coverBlocksFire() || (!this.visiblePlayer && !this.canSuppress()) || this.player.dead) return;
+    if (this.coverBlocksFire() || (!this.visiblePlayer && !this.canSuppress()) || this.player.dead) return false;
     const target = this.getAimPoint(this.burstQueue[0] || 'body').clone();
     this.aimGun(target);
     const muzzle = this.getMuzzleWorld();
     const eye=this.getHeadSphere().center;
-    if (sweepFraction(this.world,eye,muzzle.clone().sub(eye),0.015,true)<0.99) {
-      if(this.cover) this.retreatToCover();
-      else { this.state='recover'; this.recoverTimer=0.5; }
-      return;
+    if (this.weaponObstructed || sweepFraction(this.world,eye,muzzle.clone().sub(eye),0.015,true)<0.99) {
+      this.recoverBlockedFire();
+      return false;
     }
+    if(this.weaponRaise<0.9 || this.crouchT>0.15) return false;
+    const path=target.clone().sub(muzzle);
+    const nearCover=this.world.raycastWorld(muzzle,path.clone().normalize(),Math.min(0.7,path.length()));
+    if(nearCover) { this.recoverBlockedFire(); return false; }
+    this.fireBlockedSince=null;
+    this.coverStallTime=0;
     const part = this.burstQueue.shift() || 'body';
     this.aimTargetPart = part;
     this.shotsFired++;
@@ -832,6 +929,7 @@ export class Enemy {
     this.staggerTimer = 0.02;
     const spread = this.computeSpread(part);
     this.callbacks.onEnemyFire(this, { muzzle, targetPart: part, target, spread });
+    return true;
   }
 
   computeSpread(part) {
@@ -927,6 +1025,9 @@ export class Enemy {
       crouch: this.crouchT,
       peek: this.lean,
       coverPhase: this.coverPhase,
+      peekAdjustments: this.peekAdjustments,
+      rejectedCover: this.rejectedCover.size,
+      weaponObstructed: !!this.weaponObstructed,
       coverName: this.cover?.box.name || null,
       coverHide: this.cover?.hide.toArray() || null,
       coverPeek: this.cover?.peek.toArray() || null,

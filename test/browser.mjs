@@ -17,6 +17,13 @@ const html = fs.readFileSync('dist/index.html', 'utf8').replace('</body>', `
     <button id="verify-peek-left">Left peek</button>
     <button id="verify-peek-right">Right peek</button>
     <button id="verify-enemy-peek">Enemy peek</button>
+    <button id="verify-wall">Wall contact</button>
+    <button id="verify-peek-ads">Peek ADS</button>
+    <button id="verify-holes">Bullet holes</button>
+    <button id="verify-low-audio">Low audio check</button>
+    <button id="verify-rig-idle">Rig idle</button>
+    <button id="verify-rig-aim">Rig aiming</button>
+    <button id="verify-counter">Counter firing</button>
     <button id="verify-hide">Hide QA</button>
     <pre id="verify-results" style="white-space:pre-wrap;margin-bottom:0">Ready</pre>
   </aside>

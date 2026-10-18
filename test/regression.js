@@ -6,6 +6,9 @@ import { Input } from '../src/input.js';
 import { Enemy, EnemyManager } from '../src/enemies.js';
 import { findCover, clearPosition, clearRoute } from '../src/tactics.js';
 import { facingRight, peekOffset } from '../src/peek.js';
+import { weaponBlocked, viewmodelVolumes, sidearmVolumes } from '../src/weapon-collision.js';
+import { Effects } from '../src/effects.js';
+import { AudioEngine } from '../src/audio.js';
 
 // Only drawing is stubbed: run the actual movement, rays, weapons and AI.
 const noop = () => {};
@@ -235,8 +238,8 @@ check('guards lower weapons; aiming raises gun and both hands stay attached', ()
   for (let i = 0; i < 30; i++) e.update(1 / 60, { grace: 0 });
   assert.ok(e.weaponRaise > 0.95); assert.ok(e.getMuzzleWorld().y > low + 0.3);
   for (const arm of e.arms) {
-    assert.ok(arm.hand.position.distanceTo(arm.fore.position) < 0.4);
-    assert.ok(arm.fore.position.distanceTo(arm.upper.position) < 0.5);
+    assert.ok(Math.abs(arm.shoulder.getWorldPosition(v(0,0,0)).distanceTo(arm.elbow.getWorldPosition(v(0,0,0)))-arm.upperLength)<.0001);
+    assert.ok(Math.abs(arm.elbow.getWorldPosition(v(0,0,0)).distanceTo(arm.wrist.getWorldPosition(v(0,0,0)))-arm.foreLength)<.0001);
   }
 });
 check('cover selection finds solid protection and a reachable clear peek', () => {
@@ -266,7 +269,7 @@ check('enemy reaches cover, crouches, peeks, fires and retreats without shooting
       assert.ok(e.getHeadSphere().center.y < 1);
       const visible = new THREE.Vector3(); e.headVisual.getWorldPosition(visible);
       assert.ok(visible.distanceTo(e.getHeadSphere().center) < 0.02);
-      assert.ok(e.getChestPoint().y < 0.5);
+      assert.ok(e.getChestPoint().y < 0.55,'crouched chest follows the rebuilt torso');
     }
     for (const leg of e.legs) {
       const foot = new THREE.Vector3(); leg.shoe.getWorldPosition(foot);
@@ -302,6 +305,17 @@ check('hotel is the default map, with sixteen supported spawns and abundant cove
   assert.ok(hotel.exitDistance(hotel.spawn)>140);
   assert.ok(hotel.colliders.filter(c=> /cart|desk|wardrobe|console|breaker|partition/.test(c.name)).length>=40);
   for(const e of hotelManager.enemies) assert.ok(clearPosition(hotel,e.position),e.id);
+});
+check('hotel cover uses furnished cabinets and full-height dividers with matching solid faces', () => {
+  const covers=[];hotel.root.traverse(mesh=>{if(mesh.userData.coverKind)covers.push(mesh);});
+  assert.ok(covers.length>=20);
+  for(const mesh of covers) {
+    assert.ok(mesh.material.vertexColors && mesh.geometry.attributes.color);
+    const collider=hotel.colliders.find(c=>c.name===mesh.name && Math.abs((c.minX+c.maxX)/2-mesh.position.x)<.001 && Math.abs((c.minZ+c.maxZ)/2-mesh.position.z)<.001);
+    assert.ok(collider?.bullet,'visible cabinets remain solid cover');
+    if(mesh.userData.coverKind==='hotel-sideboard') assert.ok(Math.abs(collider.maxY-collider.minY-1.22)<.001);
+    else assert.ok(collider.maxY-collider.minY>=2.3,'dividers still limit long corridor sightlines');
+  }
 });
 check('hotel starts in a furnished room, concealed from every guard without a timed exemption', () => {
   assert.ok(clearPosition(hotel,hotel.spawn,player.radius,player.height));
@@ -368,5 +382,231 @@ check('hotel guard pursues gunshot memory around cover without following a hidde
 });
 check('changing maps releases map objects without retaining old scene lighting', () => {
   hotelManager.dispose(); hotel.dispose(); assert.equal(hotelScene.children.length,0);
+});
+check('weapon volume retracts at a wall and rejects firing without consuming ammunition', () => {
+  reset(0,0,20); const saved=player.world;
+  player.world={colliders:[{minX:-2,maxX:2,minY:0,maxY:3,minZ:19.48,maxZ:19.52,bullet:true}]};
+  const feet=player.position.clone();
+  try {
+    player.updateWeapon(1/60);
+    assert.ok(player.weaponRetraction>0.1);
+    assert.ok(player.weapon.visible,'compact hold remains visible');
+    assert.equal(weaponBlocked(player.world,player.weapon,viewmodelVolumes,player.getEyePosition()),false);
+    player.tryFire(); assert.equal(player.ammo,12); assert.equal(player.shotsFired,0);
+    assert.ok(player.position.equals(feet),'contact must not shove or stick the player');
+    player.world=saved;
+    for(let i=0;i<90;i++) player.updateWeapon(1/60);
+    assert.ok(player.weaponRetraction<0.001); assert.equal(player.weaponObstructed,false);
+    player.tryFire(); assert.equal(player.ammo,11);
+  } finally { player.world=saved; }
+});
+check('optic and side volumes collide independently of the muzzle centerline', () => {
+  reset(0,0,20); player.updateWeapon(1);
+  const c=player.weapon.localToWorld(v(.048,.15,.052));
+  const solid={minX:c.x-.008,maxX:c.x+.008,minY:c.y-.008,maxY:c.y+.008,minZ:c.z-.008,maxZ:c.z+.008,bullet:true};
+  assert.equal(weaponBlocked({colliders:[solid]},player.weapon,viewmodelVolumes,player.getEyePosition()),true);
+});
+check('fast turns, low cover and movement-only rails cannot swallow the weapon', () => {
+  const saved=player.world;
+  try {
+    for(const [height,bullet] of [[3,true],[1.42,true],[3,false]]) {
+      reset(0,0,20);
+      player.world={colliders:[{minX:-2,maxX:2,minY:0,maxY:height,minZ:19.5,maxZ:19.51,bullet}]};
+      for(const yaw of [0,.3,-.3,Math.PI/2,Math.PI,0]) {
+        player.yaw=yaw; player.updateCamera(0); player.updateWeapon(1/60);
+        assert.ok(!player.weapon.visible || !weaponBlocked(player.world,player.weapon,viewmodelVolumes,player.getEyePosition()));
+      }
+    }
+  } finally { player.world=saved; }
+});
+check('peek adds a mirrored wrist and hand pose that clears on release', () => {
+  const saved=player.world; player.world={colliders:[]};
+  try {
+    const poses=[];
+    for(const lean of [-1,0,1]) {
+      reset(0,0,20); player.peekAmount=lean;
+      for(let i=0;i<100;i++) player.updateWeapon(1/60);
+      poses.push({x:player.weapon.position.x,z:player.weapon.position.z,roll:player.weapon.rotation.z});
+    }
+    assert.ok(poses[0].x<poses[1].x-.05 && poses[2].x>poses[1].x+.05);
+    assert.ok(poses[0].roll>.13 && poses[2].roll<-.13);
+    assert.ok(poses[0].z<poses[1].z-.04 && poses[2].z<poses[1].z-.04);
+    player.peekAmount=0;
+    for(let i=0;i<100;i++) player.updateWeapon(1/60);
+    assert.ok(Math.abs(player.weapon.rotation.z-.006)<.001);
+    for(const lean of [-1,1]) {
+      player.peekAmount=lean; player.adsT=1;
+      for(let i=0;i<100;i++) player.updateWeapon(1/60);
+      const dot=v(0,.148,.064).multiplyScalar(.66).applyEuler(player.weapon.rotation).add(player.weapon.position);
+      assert.ok(Math.abs(dot.x)<.0001 && Math.abs(dot.y)<.0001,'peek ADS dot stays on the aim axis');
+      assert.ok(Math.abs(player.weapon.rotation.z)>.07,'ADS keeps a visible wrist cant');
+    }
+  } finally { player.world=saved; }
+});
+check('enemy gun retracts at cover, hands follow, and blocked shots are rejected', () => {
+  manager.reset(); const e=manager.enemies[0],saved=e.world;
+  e.alerted=true; e.state='aim'; e.visiblePlayer=true; e.weaponRaise=1; e.cover=null;
+  e.animateIdle(1); e.aimGun(e.getSceneForwardPoint(4,1.4));
+  const c=e.getMuzzleWorld();
+  e.world={colliders:[{minX:c.x-.2,maxX:c.x+.2,minY:c.y-.2,maxY:c.y+.2,minZ:c.z-.04,maxZ:c.z+.04,bullet:true}]};
+  try {
+    e.aimGun(e.getSceneForwardPoint(4,1.4)); e.updateArms();
+    assert.equal(e.weaponObstructed,true);
+    assert.ok(!e.gun.visible || !weaponBlocked(e.world,e.gun,sidearmVolumes,e.getHeadSphere().center));
+    for(const arm of e.arms) {
+      const grip=e.gun.localToWorld(e.gun.userData.grips[arm.side<0?0:1].clone());
+      assert.ok(arm.hand.getWorldPosition(v(0,0,0)).distanceTo(grip)<.001);
+    }
+    const before=e.shotsFired; e.fireCurrentShot(); assert.equal(e.shotsFired,before);
+  } finally { e.world=saved; manager.reset(); }
+});
+check('enemy peek bends from a connected pelvis with planted feet and articulated knees', () => {
+  manager.reset(); const e=manager.enemies[2],saved=e.world;
+  e.world={colliders:[]}; e.time=0; e.flinch=0; e.moveSpeed=0; e.yaw=0; e.root.rotation.y=0;
+  try {
+    for(const side of [-1,1]) {
+      e.cover={lean:side,crouch:false}; e.coverPhase='exposed'; e.lean=side;
+      e.animateIdle(1); e.aimGun(e.getSceneForwardPoint(5,1.4)); e.updateArms();
+      assert.ok(Math.abs(e.leanPivot.rotation.z)>.5);
+      assert.ok(Math.abs(e.pelvis.position.x)<.19,'waist stays over the supporting stance');
+      assert.equal(e.pelvis.position.x,e.leanPivot.position.x);
+      const head=e.headVisual.getWorldPosition(v(0,0,0));
+      assert.ok(head.distanceTo(e.getHeadSphere().center)<.02);
+      assert.ok(head.y>e.floor+1.5 && head.y<e.floor+1.56,'natural bend lowers the head');
+      for(const leg of e.legs) {
+        const foot=leg.shoe.getWorldPosition(v(0,0,0));
+        assert.ok(Math.abs(foot.y-e.floor-.05)<.012,'feet remain on the floor');
+        assert.ok(Math.abs(leg.hip.position.x-leg.side*.13-e.pelvis.position.x)<1e-6);
+        assert.ok(Math.abs(leg.knee.quaternion.x)>.01 || Math.abs(leg.knee.quaternion.z)>.01,'knees bend');
+      }
+    }
+    e.cover=null; e.coverPhase='none';
+    for(let i=0;i<90;i++) e.animateIdle(1/60);
+    assert.ok(Math.abs(e.pelvis.position.x)<.001 && Math.abs(e.leanPivot.rotation.z)<.001);
+  } finally { e.world=saved; manager.reset(); }
+});
+check('bullet holes adhere to rotated surfaces, clip at edges, persist and clear with a bounded batch', () => {
+  const scene=new THREE.Scene(),effects=new Effects(scene);
+  effects.buildBulletHoleTexture=()=>new THREE.Texture();
+  effects.maxBulletHoles=4;
+  const target=new THREE.Mesh(new THREE.BoxGeometry(2,2,.2),new THREE.MeshBasicMaterial());
+  target.rotation.y=.47; target.scale.set(1.2,.8,1); target.position.set(3,2,-4); scene.add(target);
+  scene.updateMatrixWorld(true);
+  const normal=v(0,0,1).transformDirection(target.matrixWorld);
+  for(let i=0;i<10;i++) {
+    const point=target.localToWorld(v(i===0?.99:(i%3-.9)*.1,0,.1));
+    const ray=new THREE.Raycaster(point.clone().add(normal),normal.clone().negate());
+    const hit=ray.intersectObject(target)[0]; assert.ok(hit);
+    effects.impact(hit.point,hit);
+    const position=effects.bulletHoles.at(-1).attributes.position;
+    for(let n=0;n<position.count;n++) {
+      const p=target.worldToLocal(v(position.getX(n),position.getY(n),position.getZ(n)));
+      const surface=Math.min(Math.abs(Math.abs(p.x)-1),Math.abs(Math.abs(p.y)-1),Math.abs(p.z-.1));
+      assert.ok(surface<.0001 && p.z>.07 && Math.abs(p.x)<=1.0001 && Math.abs(p.y)<=1.0001,'clipped to front face or its adjoining edge');
+    }
+  }
+  assert.equal(effects.bulletHoles.length,4);
+  assert.equal(scene.children.filter(o=>o.name==='bullet-holes').length,1,'one draw for all marks');
+  effects.update(30); assert.equal(effects.bulletHoles.length,4,'marks outlive sparks');
+  let disposed=false; effects.bulletHoleMesh.geometry.addEventListener('dispose',()=>{disposed=true;});
+  effects.clear(); assert.equal(effects.bulletHoles.length,0); assert.equal(effects.bulletHoleMesh,null); assert.ok(disposed);
+  target.geometry.dispose(); target.material.dispose();
+});
+check('hurt, death and enemy hit feedback use low, muffled layers without the high ringing tone', () => {
+  const audio=new AudioEngine(),layers=[]; audio.ready=true;
+  audio.tone=options=>layers.push(options); audio.noise=options=>layers.push(options);
+  audio.lowBreath=options=>layers.push({freq:options.pitch,...options});
+  audio.hurt(1); audio.hurt(2); audio.hurt(3); audio.death(); audio.hitmarker(false); audio.hitmarker(true); audio.neutralized();
+  assert.ok(layers.length>15);
+  for(const layer of layers) {
+    assert.ok(layer.freq<=440 && (!layer.endFreq || layer.endFreq<=layer.freq),'no high-frequency hit/death ping');
+    if(layer.type==='lowpass') assert.ok(layer.q<=.55,'muffled broad-band thud');
+  }
+});
+check('jointed arms keep fixed lengths and stay outside the jacket throughout draw and holster poses', () => {
+  manager.reset(); const e=manager.enemies[0],saved=e.world;
+  e.world={colliders:[]}; e.time=0; e.flinch=0;
+  try {
+    for(const alerted of [false,true]) for(const lean of [-1,0,1]) for(let frame=0;frame<=20;frame++) {
+      e.alerted=alerted; e.state='aim'; e.cover={lean,crouch:false}; e.coverPhase='exposed'; e.lean=lean;
+      e.weaponRaise=frame/20; e.animateIdle(0);
+      e.aimGun(e.getSceneForwardPoint(5,frame===0?.25:1.4)); e.updateArms();
+      for(const arm of e.arms) {
+        const shoulder=e.upperBody.worldToLocal(arm.shoulder.getWorldPosition(v(0,0,0)));
+        const elbow=e.upperBody.worldToLocal(arm.elbow.getWorldPosition(v(0,0,0)));
+        const wrist=e.upperBody.worldToLocal(arm.wrist.getWorldPosition(v(0,0,0)));
+        assert.ok(Math.abs(shoulder.distanceTo(elbow)-arm.upperLength)<.00001);
+        assert.ok(Math.abs(elbow.distanceTo(wrist)-arm.foreLength)<.00001);
+        for(const [from,to,radius] of [[shoulder,elbow,.054],[elbow,wrist,.048]]) for(let i=1;i<=10;i++) {
+          const p=from.clone().lerp(to,i/10);
+          if(p.y<.845 || p.y>1.46) continue;
+          const width=p.y>1.01?.16+THREE.MathUtils.clamp((p.y-1.01)/.46,0,1)*.05:.15;
+          const depth=p.y>1.01?.13+THREE.MathUtils.clamp((p.y-1.01)/.46,0,1)*.02:.13;
+          const clearance=Math.hypot(Math.max(0,Math.abs(p.x)-width),Math.max(0,Math.abs(p.z)-depth));
+          assert.ok(clearance>=radius,
+            `arm enters jacket: alert=${alerted} lean=${lean} raise=${frame/20} side=${arm.side} at ${p.toArray()}`);
+        }
+        assert.ok(arm.upperHit.getWorldPosition(v(0,0,0)).distanceTo(arm.upper.getWorldPosition(v(0,0,0)))<.00001);
+        assert.ok(arm.foreHit.getWorldPosition(v(0,0,0)).distanceTo(arm.fore.getWorldPosition(v(0,0,0)))<.00001);
+      }
+    }
+  } finally {e.world=saved;manager.reset();}
+});
+check('a visible target behind a stale peek plan causes a wider step or a new firing position', () => {
+  const arena=Object.create(World.prototype),localScene=new THREE.Scene();
+  Object.assign(arena,{colliders:[],bulletMeshes:[],root:new THREE.Group(),materials:world.materials,raycaster:new THREE.Raycaster()});
+  localScene.add(arena.root);
+  arena.addBox({x:0,z:0,y:-.5,w:16,d:16,h:.5,name:'test-floor'});
+  arena.addBox({x:0,z:0,w:2,d:.5,h:2.3,name:'stale-peek-cover'});
+  const box=arena.colliders.at(-1),saved=player.world; player.world=arena;reset(3,0,-4);
+  const fired=[];
+  const e=new Enemy({id:'recovery',name:'recovery',x:.9,z:.65,floor:0,heading:0,zone:[-6,6,-6,6],accuracy:1},
+    {scene:localScene,world:arena,player,callbacks:{onAlert:noop,onEnemyFire:(_,shot)=>fired.push(shot)}});
+  try {
+    e.alert(player.position,'visual'); e.rememberPlayer(); e.visiblePlayer=true;
+    e.yaw=Math.atan2(-(3-.9),-(-4-.65)); e.root.rotation.y=e.yaw;
+    e.cover={box,hide:v(0,0,.65),peek:e.position.clone(),lean:1,crouch:false,threat:player.getHeadSphere().center};
+    e.coverPhase='exposed';e.state='aim';e.aimTimer=.05;e.lean=1;e.weaponRaise=1;e.animateIdle(0);e.aimGun(e.getAimPoint('body'));e.updateArms();
+    const obstruction=e.gun.localToWorld(v(0,.05,-.1));
+    arena.addBox({x:obstruction.x,z:obstruction.z,y:obstruction.y-.07,w:.2,d:.2,h:.14,name:'muzzle-only-obstruction'});
+    localScene.updateMatrixWorld(true); e.updateVision(); assert.equal(e.visiblePlayer,true,'head can see around the obstruction');
+    e.aimGun(e.getAimPoint('body'));assert.equal(e.weaponObstructed,true,'gun cannot fire from the cached peek');
+    for(let i=0;i<1440 && fired.length<3;i++) e.update(1/120,{grace:0});
+    assert.ok(e.peekAdjustments>0 || e.rejectedCover.has(box),'must change the failed peek plan');
+    assert.ok(fired.length>=3,`enemy stuck: ${JSON.stringify(e.getDebugState())}`);
+    assert.deepEqual(fired.slice(0,3).map(s=>s.targetPart),['body','body','head']);
+    for(const shot of fired) {
+      const path=shot.target.clone().sub(shot.muzzle);
+      assert.equal(arena.raycastWorld(shot.muzzle,path.clone().normalize(),Math.min(.7,path.length())),null,'no forced shot through nearby cover');
+    }
+    const choice=findCover(arena,e.position,e.lastKnownHead,e.zone,.3,new Map([[box,99]]));
+    assert.ok(!choice || choice.box!==box,'rejected cover is excluded from reselection');
+  } finally {e.dispose();player.world=saved;reset(0,0,20);}
+});
+check('standing at a low counter raises the hands and permits fire while crouching stays blocked', () => {
+  const saved=player.world,arena=Object.create(World.prototype),localScene=new THREE.Scene();
+  Object.assign(arena,{colliders:[],bulletMeshes:[],root:new THREE.Group(),materials:world.materials,raycaster:new THREE.Raycaster()});
+  localScene.add(arena.root);player.world=arena;
+  try {
+    for(const height of [1.18,1.22,1.25,1.30]) {
+      arena.colliders=[];arena.bulletMeshes=[];arena.root.clear();
+      arena.addBox({x:0,z:0,w:3,d:1,h:height,name:'close-low-counter'});localScene.updateMatrixWorld(true);
+      reset(0,0,.85);
+      assert.equal(weaponBlocked(arena,player.weapon,viewmodelVolumes,player.getEyePosition()),true,'old extended hands touch counter');
+      player.updateWeapon(1/60);
+      assert.equal(player.weaponObstructed,false,`standing counter ${height}`);
+      assert.ok(player.weaponCompression>0 && player.weaponRetraction===0,'compact firing hold, not lowered pistol');
+      assert.equal(weaponBlocked(arena,player.weapon,viewmodelVolumes,player.getEyePosition()),false);
+      const feet=player.position.clone();player.tryFire();assert.equal(player.ammo,11);assert.equal(player.shotsFired,1);
+      assert.ok(player.position.equals(feet),'no involuntary movement / extra head exposure');
+    }
+    reset(0,0,.85);player.eyeHeight=player.eyeCrouch;player.height=player.crouchHeight;player.updateCamera(0);player.updateWeapon(1/60);
+    assert.equal(player.weaponObstructed,true,'counter above the crouched barrel still blocks firing');
+    player.tryFire();assert.equal(player.ammo,12);
+    reset(0,0,2);player.adsT=1;player.peekAmount=1;
+    for(let i=0;i<90;i++)player.updateWeapon(1/60);
+    const dot=v(0,.148,.064).multiplyScalar(.66).applyEuler(player.weapon.rotation).add(player.weapon.position);
+    assert.ok(Math.abs(dot.x)<.0001 && Math.abs(dot.y)<.0001,'ADS still aligns after changing hold');
+  } finally {player.world=saved;reset(0,0,20);}
 });
 console.log(`${count} regression checks passed.`);

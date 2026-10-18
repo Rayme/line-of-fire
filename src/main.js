@@ -430,7 +430,7 @@ class Game {
     } else if (worldHit) {
       endpoint = worldHit.point.clone();
       this.effects.enemyTracer(muzzle, endpoint);
-      this.effects.impact(worldHit.point);
+      this.effects.impact(worldHit.point,worldHit);
     } else {
       endpoint = muzzle.clone().addScaledVector(dir, 90);
       this.effects.enemyTracer(muzzle, endpoint);

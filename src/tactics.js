@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { facingRight, peekOffset } from './peek.js';
+import { facingRight, enemyPeekOffset } from './peek.js';
 
 // Cover uses the same solids as movement and bullets. Rails and stair treads
 // cannot count as protection. All decisions use the remembered threat point.
@@ -23,11 +23,12 @@ export function clearRoute(world, from, to, radius = 0.3) {
   return true;
 }
 
-export function findCover(world, position, threat, zone, radius = 0.3) {
+export function findCover(world, position, threat, zone, radius = 0.3, excluded = null) {
   let best = null;
   const inside = p => p.x >= zone[0] && p.x <= zone[1] && p.z >= zone[2] && p.z <= zone[3];
   const raised = (p, y) => p.clone().add(new THREE.Vector3(0, y, 0));
   for (const box of world.colliders) {
+    if(excluded?.has(box)) continue;
     const height = box.maxY - position.y;
     const width = box.maxX - box.minX, depth = box.maxZ - box.minZ;
     if (!box.bullet || box.minY > position.y + 0.03 || height < 1.0 || height > 3.3 || width > 8 || depth > 8) continue;
@@ -53,10 +54,12 @@ export function findCover(world, position, threat, zone, radius = 0.3) {
         const peek = hide.clone().addScaledVector(tangent, side * (halfSide + edgeClearance));
         if (!inside(peek) || !clearPosition(world, peek, radius)) continue;
         const right=facingRight(peek,threat), lean=Math.sign(right.dot(tangent)*side);
-        const offset=peekOffset(world,raised(peek,1.66),right,lean);
+        const offset=enemyPeekOffset(world,raised(peek,1.66),right,lean);
         if (Math.abs(offset.dot(right))<0.42) continue;
         const head=raised(peek,1.66).add(offset);
-        const chest=raised(peek,1.15).addScaledVector(offset,0.58);
+        const amount=offset.dot(right)/0.52;
+        const chest=raised(peek,1-Math.abs(amount)*0.03+0.24*Math.cos(amount*0.55))
+          .addScaledVector(right,amount*0.52-0.42*Math.sin(amount*0.55));
         if (!world.lineOfSight(head,threat) || !world.lineOfSight(chest,threat)) continue;
         if (!clearRoute(world, hide, peek, radius)) continue;
         const entry = peek.clone().addScaledVector(normal, -(halfNormal * 2 + radius * 2 + 0.15));

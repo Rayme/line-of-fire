@@ -10,6 +10,8 @@ export class UI {
     this.enemyCount = $('enemy-count');
     this.conditionLines = $('condition-lines');
     this.crosshair = $('crosshair');
+    this.weaponClearance = $('weapon-clearance');
+    this.weaponBlocked = false;
     this.hitmarkerEl = $('hitmarker');
     this.ammoCount = $('ammo-count');
     this.bulletRack = $('bullet-rack');
@@ -74,6 +76,7 @@ export class UI {
   }
 
   startRun() {
+    this.setWeaponBlocked(false);
     this.menu.classList.add('hidden');
     this.end.classList.add('hidden');
     this.pause.classList.add('hidden');
@@ -204,6 +207,13 @@ export class UI {
 
   setSpread(pixels) {
     this.crosshair.style.setProperty('--gap', `${pixels.toFixed(1)}px`);
+  }
+
+  setWeaponBlocked(blocked) {
+    if(this.weaponBlocked===blocked) return;
+    this.weaponBlocked=blocked;
+    this.crosshair.classList.toggle('obstructed',blocked);
+    this.weaponClearance.classList.toggle('hidden',!blocked);
   }
 
   setAimTarget(part) {

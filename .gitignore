@@ -4,4 +4,5 @@ node_modules/
 *.log
 test/*.png
 *.png
-!screenshots/*.png
+# Local QA screenshots (already tracked project images remain tracked).
+/screenshots/*

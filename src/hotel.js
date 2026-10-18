@@ -39,6 +39,9 @@ export function buildHotel(w) {
   w.materials.brass = std(0xa79777);
   w.materials.roomRug = std(0x44343d);
   w.materials.wood = new THREE.MeshStandardMaterial({color:0x342c2c,roughness:0.8});
+  w.materials.coverWood = std(0x59483c);
+  w.materials.coverStone = std(0xb5afa2);
+  w.materials.hotelCover = new THREE.MeshStandardMaterial({color:0xffffff,roughness:.85,vertexColors:true});
   w.materials.exit = new THREE.MeshBasicMaterial({color:0xa8e1c8,toneMapped:false});
   // Generated textures stay inside the offline bundle: woven diamonds and a TV picture.
   const weave=document.createElement('canvas'); weave.width=weave.height=256;
@@ -70,7 +73,36 @@ export function buildHotel(w) {
   const box = (name,x,z,width,depth,y,height,material='concrete') =>
     w.addBox({name,x,z,w:width,d:depth,y,h:height,material,edge:'edgeCool'});
   const wall = (name,x,z,width,depth,y=0,height=3.6) => box(name,x,z,width,depth,y,height);
-  const cover = (name,x,z,width,depth,y=0,height=1.25) => box(name,x,z,width,depth,y,height,'crateWarm');
+  const cover = (name,x,z,width,depth,y=0,height=1.22) => {
+    const tall=height>1.8, alongX=width>=depth, length=alongX?width:depth;
+    const mesh=box(name,x,z,width,depth,y,height,'hotelCover');
+    mesh.userData.coverKind=tall?'hotel-divider':'hotel-sideboard';
+    // Colour actual struck faces, so bullet holes remain on the visible panel.
+    // Vertex colours keep the complete cabinet in one draw call.
+    const wood=new THREE.Color(0x59483c),panel=new THREE.Color(tall?0x92948a:0x797c70);
+    const stone=new THREE.Color(tall?0x59483c:0xb5afa2);
+    const faces=alongX?[wood,wood,stone,wood,panel,panel]:[panel,panel,stone,wood,wood,wood];
+    const count=mesh.geometry.attributes.position.count,colors=new Float32Array(count*3);
+    for(let i=0;i<count;i++) faces[Math.floor(i/4)].toArray(colors,i*3);
+    mesh.geometry.setAttribute('color',new THREE.BufferAttribute(colors,3));
+    const trim=(along,normal,wid,h,yBottom,material='coverWood')=> {
+      detail(x+(alongX?along:normal),z+(alongX?normal:along),alongX?wid:.018,alongX?.018:wid,yBottom,h,material);
+    };
+    const halfNormal=(alongX?depth:width)/2;
+    for(const side of [-1,1]) {
+      const face=side*(halfNormal+.004);
+      trim(0,face,length,.07,y);
+      trim(0,face,length,tall?.09:.055,y+height-(tall?.09:.055),tall?'coverWood':'coverStone');
+      for(const edge of [-1,1]) trim(edge*(length/2-.035),face,.07,height,y);
+      const panels=tall?Math.max(2,Math.round(length/.9)):2;
+      for(let i=1;i<panels;i++) trim(-length/2+length*i/panels,face,.025,height-.1,y+.05);
+      for(let i=0;i<panels;i++) {
+        const handle=-length/2+length*(i+.5)/panels;
+        trim(handle,face+side*.012,.14,.018,y+(tall?1.14:.76),'brass');
+      }
+    }
+    return mesh;
+  };
   const roof = (x,z,width,depth,y) => {
     const mesh=box('hotel-ceiling',x,z,width,depth,y,0.18,'ceiling'); mesh.castShadow=false;
   };

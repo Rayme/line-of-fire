@@ -15,6 +15,107 @@ function startQA(mapId = 'interior') {
   qa.debugStart();
 }
 function framesQA(n) { for (let i = 0; i < n; i++) { qa.update(1 / 60); qa.input.endFrame(); } }
+function counterFiringQA() {
+  startQA('hotel');qa.debugTeleport(2.1,0,32.8);qa.debugLook(.06,-.08);framesQA(90);
+  requireQA(!qa.player.weaponObstructed && qa.player.weaponCompression>0,'close counter keeps a compact firing hold');
+  requireQA(document.getElementById('weapon-clearance').classList.contains('hidden'),'clear barrel has no blocked hint');
+  qa.debugFire();requireQA(qa.player.ammo===11,'shoot over the actual hotel counter');
+  qa.input.keys.add('KeyC');framesQA(90);
+  requireQA(qa.player.weaponObstructed,'crouched barrel stays behind cover');
+  requireQA(!document.getElementById('weapon-clearance').classList.contains('hidden'),'blocked barrel explains how to move');
+  qa.player.fireCooldown=0;qa.debugFire();requireQA(qa.player.ammo===11,'no firing through the counter');
+  qa.input.clear();framesQA(90);qa.player.fireCooldown=0;qa.debugFire();
+  requireQA(qa.player.ammo===10 && !qa.player.weaponObstructed,'standing restores fire');
+  framesQA(90);
+}
+document.getElementById('verify-counter').onclick=()=> {
+  try {counterFiringQA();report.textContent=`PASS close counter / compact hold ${qa.player.weaponCompression.toFixed(2)} / ammo ${qa.player.ammo}`;}
+  catch(e) {report.textContent=`FAIL ${e.stack}`;console.error(e);}
+};
+for(const pose of ['idle','aim']) document.getElementById(`verify-rig-${pose}`).onclick=()=> {
+  startQA(); qa.state='paused'; qa.player.setWeaponVisible(false);
+  qa.world.addBox({x:100,z:0,y:-.5,w:10,d:10,h:.5,material:'floor',name:'rig-floor'});
+  qa.world.addBox({x:100,z:-1.8,w:7,d:.2,h:3,material:'concreteLight',name:'rig-background'});
+  const e=qa.enemies.enemies[0]; e.position.set(100,0,0);e.root.position.copy(e.position);
+  e.yaw=Math.PI;e.root.rotation.y=Math.PI;e.cover=null;e.coverPhase='none';e.lean=0;e.crouchT=0;
+  e.alerted=pose==='aim';e.state='aim';e.weaponRaise=pose==='aim'?1:0;e.time=0;e.flinch=0;
+  e.animateIdle(0);e.aimGun(e.getSceneForwardPoint(5,pose==='aim'?1.35:.25));e.updateArms();
+  qa.camera.position.set(100.95,1.1,2.2);qa.camera.lookAt(100,.94,0);
+  qa.renderer.render(qa.scene,qa.camera);
+  report.textContent=`${pose} / shoulder-elbow-wrist / left hand ${pose==='aim'?'supports pistol':'clear of waist'}`;
+};
+function blockedPeekQA() {
+  for(let sample=0;sample<3;sample++) {
+    startQA('hotel'); startQA(); qa.debugTeleport(103,0,-4);
+    qa.world.addBox({x:100,z:0,y:-.5,w:16,d:16,h:.5,material:'floor',name:'recover-floor'});
+    qa.world.addBox({x:100,z:0,w:2,d:.5,h:2.3,name:'stale-cover'});
+    const box=qa.world.colliders.at(-1),e=qa.enemies.enemies[0];
+    e.position.set(100.9,0,.65);e.root.position.copy(e.position);e.zone=[94,106,-6,6];e.aggression=0;
+    e.alert(qa.player.position,'visual');e.rememberPlayer();e.visiblePlayer=true;
+    e.yaw=Math.atan2(-2.1,4.65);e.root.rotation.y=e.yaw;
+    e.cover={box,hide:e.position.clone().setX(100),peek:e.position.clone(),lean:1,crouch:false,threat:qa.player.getHeadSphere().center};
+    e.coverPhase='exposed';e.state='aim';e.aimTimer=.05+sample*.1;e.lean=1;e.weaponRaise=1;e.time=0;
+    e.animateIdle(0);e.aimGun(e.getAimPoint('body'));e.updateArms();
+    const p=e.gun.localToWorld(e.gun.userData.muzzle.clone().set(0,.05,-.1));
+    qa.world.addBox({x:p.x,z:p.z,y:p.y-.07,w:.2,d:.2,h:.14,name:'muzzle-obstruction'});
+    qa.scene.updateMatrixWorld(true);e.updateVision();e.aimGun(e.getAimPoint('body'));
+    requireQA(e.visiblePlayer && e.weaponObstructed,'visible target with obstructed gun');
+    qa.player.takeDamage=()=>false;
+    for(let i=0;i<1440 && e.shotsFired<3;i++) e.update(1/120,{grace:0});
+    requireQA(e.shotsFired>=3 && (e.peekAdjustments>0 || e.rejectedCover.has(box)),'must recover and fire a complete burst');
+  }
+}
+function bulletHolesQA(showResult=true) {
+  startQA('hotel'); qa.debugTeleport(-1.2,0,40); qa.debugLook(0,0); framesQA(90);
+  for(const [yaw,pitch] of [[-.1,0],[.07,-.08],[-.04,.09],[.04,-.03],[.11,.04]]) {
+    qa.player.fireCooldown=0; qa.player.shake=0; qa.debugLook(yaw,pitch); qa.debugFire();
+  }
+  requireQA(qa.effects.bulletHoles.length===5,'five player shots leave five marks');
+  const enemy=qa.enemies.enemies[0];
+  const muzzle=qa.player.position.clone().set(-.4,1.3,40),target=muzzle.clone().setZ(38);
+  qa.resolveEnemyShot(enemy,{muzzle,target,targetPart:'body',spread:0});
+  requireQA(qa.effects.bulletHoles.length===6,'enemy shot leaves a mark too');
+  qa.effects.update(10); requireQA(qa.effects.bulletHoles.length===6,'marks persist after sparks');
+  qa.state='paused'; qa.player.setWeaponVisible(false);
+  qa.camera.position.set(-1.2,1.62,39.25); qa.camera.lookAt(-1.2,1.62,38);
+  if(showResult) report.textContent='PASS six persistent bullet holes / player + enemy / one render batch';
+}
+document.getElementById('verify-holes').onclick=()=> { try {bulletHolesQA();} catch(e) {report.textContent=`FAIL ${e.stack}`; console.error(e);} };
+async function lowAudioQA() {
+  const metrics=[];
+  for(const sound of ['hurt','death']) {
+    const ctx=new OfflineAudioContext(1,48000,24000), audio=new qa.audio.constructor();
+    audio.ctx=ctx; audio.master=ctx.createGain(); audio.master.gain.value=.58; audio.master.connect(ctx.destination);
+    audio.delaySend=ctx.createGain(); audio.delaySend.connect(audio.master);
+    audio.noiseBuffer=audio.buildNoise(2); audio.ready=true; audio[sound](2);
+    const buffer=await ctx.startRendering(), data=buffer.getChannelData(0);
+    let peak=0; for(const sample of data) {requireQA(Number.isFinite(sample),'finite audio samples');peak=Math.max(peak,Math.abs(sample));}
+    requireQA(peak>.01 && peak<1,'audible signal without clipping');
+    const energy=f=> {
+      let re=0,im=0;
+      for(let i=0;i<4096;i++) {const sample=data[i]*(.5-.5*Math.cos(2*Math.PI*i/4095));re+=sample*Math.cos(i*f*2*Math.PI/24000);im+=sample*Math.sin(i*f*2*Math.PI/24000);}
+      return re*re+im*im;
+    };
+    const low=[60,80,100,150,200,300].reduce((sum,f)=>sum+energy(f),0);
+    const high=[2400,2800,3200,3600].reduce((sum,f)=>sum+energy(f),0);
+    requireQA(high/low<.02,'low body sound without the previous high ringing');
+    metrics.push(`${sound}: high/low ${(high/low).toFixed(5)}, peak ${peak.toFixed(2)}`);
+  }
+  return metrics.join(' / ');
+}
+document.getElementById('verify-low-audio').onclick=async()=> {
+  try {report.textContent=`PASS ${await lowAudioQA()}`;} catch(e) {report.textContent=`FAIL ${e.stack}`;console.error(e);}
+};
+document.getElementById('verify-wall').onclick=()=> {
+  startQA('hotel'); qa.debugTeleport(0.05,0,38.75); qa.debugLook(-0.25,0);
+  framesQA(90);
+  report.textContent=`wall / retract ${qa.player.weaponRetraction.toFixed(2)} / fire blocked ${qa.player.weaponObstructed}`;
+};
+document.getElementById('verify-peek-ads').onclick=()=> {
+  startQA('hotel'); qa.debugTeleport(0.1,0,39.2); qa.debugLook(0,-0.01);
+  qa.input.keys.add('KeyE'); qa.input.mouse[2]=true; framesQA(90);
+  report.textContent=`ADS peek / wrist roll ${qa.player.weapon.rotation.z.toFixed(3)} / clear ${!qa.player.weaponObstructed}`;
+};
 function fireAtQA(index, part) {
   qa.player.fireCooldown = 0; qa.player.shake = 0;
   qa.debugAimAt(index, part); qa.scene.updateMatrixWorld(true); qa.debugFire();
@@ -51,14 +152,14 @@ document.getElementById('verify-enemy-peek').onclick=()=> {
   qa.player.takeDamage=()=>false;
   for(let i=0;i<1800;i++) {
     enemy.update(1/120,{grace:0});
-    if(enemy.coverPhase==='exposed' && Math.abs(enemy.leanPivot.rotation.z)>0.15 && enemy.weaponRaise>0.95) break;
+    if(enemy.coverPhase==='exposed' && Math.abs(enemy.leanPivot.rotation.z)>0.5 && enemy.weaponRaise>0.95 && !enemy.weaponObstructed) break;
   }
   qa.state='paused'; qa.player.setWeaponVisible(false);
   const head=enemy.getHeadSphere().center;
   const toward=qa.player.position.clone().sub(enemy.position).setY(0).normalize();
-  qa.camera.position.copy(enemy.position).addScaledVector(toward,3.5).add({x:0,y:1.7,z:0});
-  qa.camera.lookAt(head);
-  report.textContent=`enemy lean ${enemy.getDebugState().peek.toFixed(2)}`;
+  qa.camera.position.copy(enemy.position).addScaledVector(toward,3.6).add({x:0,y:1.4,z:0});
+  qa.camera.lookAt(head.clone().add({x:0,y:-.55,z:0}));
+  report.textContent=`enemy lean ${enemy.getDebugState().peek.toFixed(2)} / clear muzzle ${!enemy.weaponObstructed}`;
 };
 for (const pose of ['guard', 'aim', 'cover', 'crouch']) {
   document.getElementById(`verify-${pose}`).onclick = () => {
@@ -95,7 +196,7 @@ document.getElementById('verify-run').onclick = async () => {
   report.textContent = '';
   const pass = (text) => { report.textContent += `PASS ${text}\n`; };
   try {
-    startQA();
+    startQA('hotel'); startQA(); // Clear geometry left by standalone QA demos.
     qa.pauseGame(); requireQA(qa.state === 'paused' && !qa.ui.pause.classList.contains('hidden'), 'pause');
     qa.resumeGame(); requireQA(qa.state === 'playing' && qa.ui.pause.classList.contains('hidden'), 'resume');
     pass('pause / resume');
@@ -198,6 +299,29 @@ document.getElementById('verify-run').onclick = async () => {
     startQA('hotel'); qa.debugTeleport(0,0,48); qa.debugLook(0,-0.02);
     requireQA(qa.scene.children.filter(o=>o.name==='hotel').length===1 && !qa.scene.children.some(o=>o.name==='interior'),'map cleanup');
     pass('switching maps updates mission and removes previous scene');
+    startQA('hotel'); qa.debugTeleport(0.05,0,38.75); qa.debugLook(-0.25,0); framesQA(90);
+    requireQA(qa.player.weaponObstructed && qa.player.weapon.visible,'visible tucked weapon at actual hotel cover');
+    qa.debugFire(); requireQA(qa.player.ammo===12 && qa.player.shotsFired===0,'blocked gun cannot consume ammo or shoot');
+    qa.debugTeleport(0.05,0,40); framesQA(90);
+    requireQA(!qa.player.weaponObstructed && qa.player.weaponRetraction<.001,'weapon extends after leaving cover');
+    qa.debugFire(); requireQA(qa.player.ammo===11,'clear gun fires again');
+    pass('hotel cover: tuck / block fire without ammo loss / extend and fire');
+    for(const side of [-1,1]) {
+      startQA('hotel'); qa.debugTeleport(1.7,0,44); qa.debugLook(0,0);
+      qa.input.keys.add(side<0?'KeyQ':'KeyE'); qa.input.mouse[2]=true; framesQA(90);
+      const p=qa.player, dot=p.weapon.userData.slide.children.find(o=>o.geometry?.type==='CircleGeometry');
+      requireQA(Math.abs(p.weapon.rotation.z)>.07 && !p.weaponObstructed,'ADS peek wrist cant');
+      requireQA(dot,'red dot exists');
+      const onScreen=dot.getWorldPosition(p.position.clone()).project(qa.camera);
+      requireQA(Math.abs(onScreen.x)<.004 && Math.abs(onScreen.y)<.004,'canted optic stays aligned');
+    }
+    pass('Q/E ADS: mirrored wrist pose, red dot remains on aim axis');
+    counterFiringQA(); pass('hotel sideboard: stand and fire / crouch protected and blocked / stand and fire again');
+    blockedPeekQA(); pass('three blocked-peek cases: reposition, clear muzzle, finish body/body/head');
+    bulletHolesQA(false); pass('persistent bullet holes from actual player and enemy shots');
+    startQA('hotel'); requireQA(qa.effects.bulletHoles.length===0,'new run clears marks');
+    pass(`offline audio: ${await lowAudioQA()}`);
+    startQA('hotel'); qa.debugTeleport(0,0,48); qa.debugLook(0,-0.02);
     qa.player.takeDamage=()=>false;
     qa.debugNoAI = false;
     qa.enemies.alertAll(qa.player.position, 'gunshot', 50);
