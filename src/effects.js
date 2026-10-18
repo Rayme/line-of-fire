@@ -189,7 +189,7 @@ export class Effects {
 
   casing(position, direction) {
     const geo = new THREE.BoxGeometry(0.012, 0.022, 0.035);
-    const mat = new THREE.MeshBasicMaterial({ color: 0xd8c58f, toneMapped: false });
+    const mat = new THREE.MeshBasicMaterial({ color: 0xd8c58f, toneMapped: false, transparent: true });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.copy(position);
     this.scene.add(mesh);

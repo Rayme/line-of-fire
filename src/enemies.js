@@ -358,6 +358,7 @@ export class Enemy {
     this.flinch = Math.max(0, this.flinch - dt * 3.2);
     this.recoilKick = Math.max(0, this.recoilKick - dt * 5.5);
     this.flashTimer = Math.max(0, this.flashTimer - dt);
+    this.updateMuzzleFlash();
     this.sinceSeen += dt;
     this.staggerTimer = Math.max(0, this.staggerTimer - dt);
 
@@ -486,7 +487,9 @@ export class Enemy {
       else if (this.state === 'burst') laserStrength = 1;
     }
     this.updateLaser(laserStrength, aimPoint);
+  }
 
+  updateMuzzleFlash() {
     if (this.flashTimer > 0) {
       const t = this.flashTimer / 0.06;
       this.muzzleFlash.material.opacity = Math.min(1, t);
@@ -1043,9 +1046,17 @@ export class Enemy {
     this.laserMat.dispose();
     this.root.traverse((obj) => {
       if (obj.geometry) obj.geometry.dispose();
-      if (obj.material && obj.material !== invisibleHitMaterial) {
-        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
-        else obj.material.dispose();
+      const materials = obj.material
+        ? (Array.isArray(obj.material) ? obj.material : [obj.material])
+        : [];
+      for (const material of materials) {
+        if (material === invisibleHitMaterial) continue;
+        // Material.dispose() does not release its texture maps. Each enemy owns
+        // its muzzle-flash canvas, so release the map with the material.
+        for (const value of Object.values(material)) {
+          if (value?.isTexture) value.dispose();
+        }
+        material.dispose();
       }
     });
   }

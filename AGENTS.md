@@ -15,14 +15,18 @@ LINE OF FIRE is a self-contained, offline-capable 3D first-person shooter built 
 
 | Area | Files |
 | --- | --- |
-| Game loop, modes, pointer lock, deployment/run stats | `src/main.js` |
-| Map geometry, collision, line of sight, materials | `src/world.js` |
-| First-person movement, pistol viewmodel, player damage | `src/player.js` |
-| Enemy models, vision, Mozambique AI, hitboxes | `src/enemies.js` |
+| Game loop, modes, pointer lock, deployment/run stats, enemy-shot resolution | `src/main.js` |
+| Hotel corridors, route, navigation nodes, guard specs, exit trigger | `src/hotel.js` |
+| Collision, ray/sight queries, interior training map, materials | `src/world.js` |
+| First-person movement, camera, Q/E lean, weapon pose, player damage | `src/player.js`, `src/peek.js` |
+| Enemy models, vision, Mozambique AI, cover/peek behavior, hitboxes | `src/enemies.js`, `src/tactics.js` |
+| Jointed arm/hand rig and chest geometry | `src/character-rig.js` |
+| Sidearm mesh and first-person weapon volumes | `src/weapon-model.js`, `src/weapon-collision.js` |
 | HUD, menus, pause, results | `src/ui.js`, `src/index.html`, `src/style.css` |
 | Procedural audio | `src/audio.js` |
 | Bullet tracers, muzzle effects, blood, casings | `src/effects.js` |
 | Input and pointer lock | `src/input.js` |
+| Regression, browser QA, and build checks | `test/regression.js`, `test/browser-checks.js`, `test/build-checks.mjs` |
 
 Additional design/deployment docs:
 

@@ -609,4 +609,38 @@ check('standing at a low counter raises the hands and permits fire while crouchi
     assert.ok(Math.abs(dot.x)<.0001 && Math.abs(dot.y)<.0001,'ADS still aligns after changing hold');
   } finally {player.world=saved;reset(0,0,20);}
 });
+check('enemy muzzle flash clears even when the player dies mid-shot', () => {
+  const localScene = new THREE.Scene();
+  const e = new Enemy(
+    { id: 'flash-state', name: 'test', x: 0, z: 0, floor: 0, heading: 0, zone: [-2, 2, -2, 2], accuracy: 1 },
+    { scene: localScene, world, player, callbacks: { onAlert: noop } },
+  );
+  const wasDead = player.dead;
+  try {
+    e.alert(player.position, 'visual');
+    player.dead = true;
+    e.flashTimer = 0.06;
+    e.muzzleFlash.visible = true;
+    e.muzzleLight.intensity = 10;
+    for (let i = 0; i < 6; i++) e.update(1 / 60, { grace: 0 });
+    assert.equal(e.muzzleFlash.visible, false);
+    assert.equal(e.muzzleLight.intensity, 0);
+    assert.equal(e.muzzleFlash.material.opacity, 0);
+  } finally {
+    player.dead = wasDead;
+    e.dispose();
+  }
+});
+check('enemy disposal releases the muzzle-flash texture', () => {
+  const localScene = new THREE.Scene();
+  const e = new Enemy(
+    { id: 'flash-dispose', name: 'test', x: 0, z: 0, floor: 0, heading: 0, zone: [-2, 2, -2, 2], accuracy: 1 },
+    { scene: localScene, world, player, callbacks: { onAlert: noop } },
+  );
+  const texture = e.muzzleFlash.material.map;
+  let disposed = false;
+  texture.addEventListener('dispose', () => { disposed = true; });
+  e.dispose();
+  assert.ok(disposed);
+});
 console.log(`${count} regression checks passed.`);

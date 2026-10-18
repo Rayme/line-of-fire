@@ -245,6 +245,7 @@ export class UI {
     this.upperFeed.appendChild(el);
     while (this.upperFeed.children.length > 4) this.upperFeed.firstElementChild.remove();
     const timer = setTimeout(() => {
+      this.feedTimers = this.feedTimers.filter((pending) => pending !== timer);
       el.classList.add('fade-out');
       setTimeout(() => el.remove(), 380);
     }, 2300);

@@ -222,13 +222,15 @@ class Game {
     this.requestLock();
   }
 
-  returnToMenu() {
+  returnToMenu({ resetEnemies = true } = {}) {
     this.state = 'menu';
     this.input.enabled = false;
     this.input.clear();
     this.releaseLock();
     this.effects.clear();
-    this.enemies.reset();
+    // changeMap() already built a fresh manager for the new world; rebuilding it
+    // here would construct and dispose all enemies twice.
+    if (resetEnemies) this.enemies.reset();
     this.player.reset(this.world.spawn, this.world.spawnYaw);
     this.player.setWeaponVisible(false);
     this.ui.showMenu();
@@ -242,7 +244,7 @@ class Game {
     this.effects.clear(); this.enemies.dispose(); this.world.dispose();
     this.world = createWorld(this.scene, id); this.player.world = this.world;
     this.buildEnemies(); this.ui.setMission(this.world, this.enemies.total);
-    this.returnToMenu();
+    this.returnToMenu({ resetEnemies: false });
   }
 
   checkObjective() {

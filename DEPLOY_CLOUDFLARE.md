@@ -173,7 +173,7 @@ https://line-of-fire.<你的-workers-子域>.workers.dev
 Build output directory 必须是 `dist`，且该目录里有 `index.html`。
 
 **页面能打开但没有声音 / 无法锁定鼠标**  
-音效和 Pointer Lock 都需要用户先点击页面，这是浏览器策略，不是部署问题。首次点击“进入中庭”后会初始化音频和鼠标锁定。
+音效和 Pointer Lock 都需要用户先点击页面，这是浏览器策略，不是部署问题。首次点击“进入酒店”或“进入内区”后会初始化音频和鼠标锁定。
 
 **更新后仍看到旧画面**  
 Cloudflare 会有缓存。等待一分钟，或强制刷新（Ctrl+F5）。需要更严格的缓存策略时，可在 `dist/` 加 Cloudflare Pages 的 `_headers` 文件。
