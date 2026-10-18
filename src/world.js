@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { buildHotel } from './hotel.js';
+import { clearPosition, clearRoute } from './tactics.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -15,16 +17,18 @@ function circleTouchesBox(x, z, radius, c) {
 }
 
 /**
- * The atrium is a deliberately simple, readable arena:
- * ground floor, a 3 m terrace wrapping the north/east walls, and a 6 m
- * catwalk in the north-east corner. All collision is authoritative AABB,
+ * Hotel escape route and interior training map share collision and ray queries.
+ * Both retain traversable 0/3/6 m levels. All collision is authoritative AABB,
  * while railings are visual + movement-only so bullets can pass through them.
  */
 export class World {
-  constructor(scene) {
+  constructor(scene, mapId = 'hotel') {
     this.scene = scene;
+    const previousObjects = new Set(scene.children);
+    this.id = mapId;
+    this.objective = mapId === 'hotel' ? 'escape' : 'eliminate';
     this.root = new THREE.Group();
-    this.root.name = 'atrium';
+    this.root.name = 'interior';
     scene.add(this.root);
 
     this.colliders = [];
@@ -35,11 +39,18 @@ export class World {
     this.fixtureLights = [];
     this.materials = this.createMaterials();
 
-    this.spawn = new THREE.Vector3(0, 0, 27);
+    this.spawn = new THREE.Vector3(0, 0, 20);
     this.spawnYaw = 0;
     this.time = 0;
 
-    this.build();
+    if (mapId === 'hotel') buildHotel(this);
+    else this.build();
+    this.sceneObjects = scene.children.filter(object => !previousObjects.has(object));
+    this.root.name = mapId;
+    this.scene.updateMatrixWorld(true);
+    this.navigationNodes = (this.navigationNodes || []).filter(p => clearPosition(this,p));
+    this.navigationEdges = this.navigationNodes.map((p,i) => this.navigationNodes.flatMap((q,j) =>
+      j!==i && p.y===q.y && p.distanceTo(q)<16 && clearRoute(this,p,q) ? [j] : []));
   }
 
   createMaterials() {
@@ -47,9 +58,9 @@ export class World {
       new THREE.MeshStandardMaterial({ color, roughness, metalness, flatShading: true });
 
     return {
-      floor: new THREE.MeshStandardMaterial({ color: 0x0b0f15, roughness: 0.93, metalness: 0.1 }),
-      concrete: std(0x151b23, 0.88, 0.06),
-      concreteLight: std(0x1d242d, 0.8, 0.08),
+      floor: new THREE.MeshStandardMaterial({ color: 0x19212b, roughness: 0.93, metalness: 0.1 }),
+      concrete: std(0x303944, 0.88, 0.06),
+      concreteLight: std(0x3b4652, 0.8, 0.08),
       dark: std(0x0b0f14, 0.85, 0.12),
       crate: std(0x1a2028, 0.6, 0.22),
       crateWarm: std(0x24292f, 0.56, 0.2),
@@ -297,311 +308,143 @@ export class World {
   }
 
   build() {
-    const M = this.materials;
+    const wallHeight = 9.4;
+    const wall = (name, x, z, w, d, y = 0, h = wallHeight - y) =>
+      this.addBox({ x, z, w, d, y, h, material: 'concrete', edge: 'edgeCool', name });
+    const cover = (name, x, z, w, d, y = 0, h = 1.18) =>
+      this.addBox({ x, z, w, d, y, h, material: 'concreteLight', edge: 'edgeBright', name });
+    const crate = (x, z, y = 0, h = 1.6) =>
+      this.addBox({ x, z, y, w: 1.5, d: 1.5, h, material: 'crateWarm', edge: 'edgeBright', name: 'crate' });
 
-    // ---- ground and shell ----
-    this.addBox({ x: 0, z: 0, y: -0.5, w: 64, h: 0.5, d: 64, material: 'floor', edge: null, shadow: false, name: 'floor' });
-    this.addGrid(-31, 31, -31, 31, 0.002, 1, 0x8595a4, 0.085);
-    this.addGrid(-30, 30, -30, 30, 0.004, 5, 0xb4c2cc, 0.13);
-    this.addCircleLine(0, -2, 0.008, 5.1, 0xa8b4bd, 0.18);
-    this.addCircleLine(0, -2, 0.009, 0.8, 0xff3048, 0.36, 48);
+    // A real ceiling and full-height partitions, not distance fog, limit vision.
+    this.addBox({ x: 0, z: 0, y: -0.5, w: 40, d: 48, h: 0.5, material: 'floor', edge: null, name: 'floor' });
+    wall('north-wall', 0, -24, 40.8, 0.8);
+    wall('south-wall', 0, 24, 40.8, 0.8);
+    wall('west-wall', -20, 0, 0.8, 48);
+    wall('east-wall', 20, 0, 0.8, 48);
+    wall('ceiling', 0, 0, 40, 48, wallHeight, 0.35);
+    wall('reception-ceiling', 0, 19, 39.2, 9.5, 3.8, 0.2);
+    wall('lobby-ceiling', 0, 3, 10, 22, 4, 0.2);
+    wall('archive-ceiling-south', -12.5, 6, 14.5, 16, 3.6, 0.2);
+    wall('archive-ceiling-north', -12.5, -9, 14.5, 14, 3.6, 0.2);
+    wall('service-ceiling', 12.5, 7, 14.5, 14, 3.6, 0.2);
+    this.addGrid(-19, 19, -23, 23, 0.003, 2, 0xb4c2cc, 0.1);
 
-    const wallHeight = 9.2;
-    this.addBox({ x: 0, z: -31.2, y: 0, w: 63, h: wallHeight, d: 1.4, material: 'concrete', edge: 'edgeCool', name: 'north-wall' });
-    this.addBox({ x: 0, z: 31.2, y: 0, w: 63, h: wallHeight, d: 1.4, material: 'concrete', edge: 'edgeCool', name: 'south-wall' });
-    this.addBox({ x: -31.2, z: 0, y: 0, w: 1.4, h: wallHeight, d: 63, material: 'concrete', edge: 'edgeCool', name: 'west-wall' });
-    this.addBox({ x: 31.2, z: 0, y: 0, w: 1.4, h: wallHeight, d: 63, material: 'concrete', edge: 'edgeCool', name: 'east-wall' });
+    // Reception: a six-metre doorway funnels the opening into a short lobby.
+    wall('reception-west', -11.5, 14, 17, 0.5);
+    wall('reception-east', 11.5, 14, 17, 0.5);
+    wall('reception-lintel', 0, 14, 6, 0.5, 2.8);
+    cover('reception-desk', -7, 18, 4.2, 1.1);
+    cover('reception-bench', 8, 20.5, 4, 0.8, 0, 0.7);
+    wall('entry-door', 0, 23.5, 3, 0.16, 0, 2.8);
+    this.addAccent(0, 2.5, 23.39, 2.7, 0.035, 0.025);
 
-    // Wall ribs give the huge empty planes a sense of scale.
-    for (let x = -27; x <= 27; x += 9) {
-      this.addBox({ x, z: -30.42, y: 0, w: 0.18, h: wallHeight, d: 0.16, material: 'concreteLight', edge: 'edgeDim', collide: false, bullet: false, shadow: false });
-      this.addBox({ x, z: 30.42, y: 0, w: 0.18, h: wallHeight, d: 0.16, material: 'concreteLight', edge: 'edgeDim', collide: false, bullet: false, shadow: false });
+    // Two side routes have doorways offset from the internal room doors.
+    for (const x of [-5, 5]) {
+      wall(`room-spine-${x}-south`, x, 10, 0.5, 8);
+      wall(`room-spine-${x}-middle`, x, -2, 0.5, 8);
+      wall(`room-spine-${x}-north`, x, -13, 0.5, 6);
+      wall(`room-lintel-${x}-south`, x, 4, 0.5, 4, 2.8);
+      wall(`room-lintel-${x}-north`, x, -8, 0.5, 4, 2.8);
+      this.addAccent(x + (x < 0 ? 0.26 : -0.26), 1.4, 6.15, 0.025, 2.5, 0.035, 'redSoft');
     }
-    for (let z = -27; z <= 27; z += 9) {
-      this.addBox({ x: -30.42, z, y: 0, w: 0.16, h: wallHeight, d: 0.18, material: 'concreteLight', edge: 'edgeDim', collide: false, bullet: false, shadow: false });
-      this.addBox({ x: 30.42, z, y: 0, w: 0.16, h: wallHeight, d: 0.18, material: 'concreteLight', edge: 'edgeDim', collide: false, bullet: false, shadow: false });
+    wall('archive-divider-west', -18, -2, 4, 0.5);
+    wall('archive-divider-east', -8.5, -2, 7, 0.5);
+    wall('archive-door-lintel', -14, -2, 4, 0.5, 2.8);
+    wall('service-divider-west', 7, 0, 4, 0.5);
+    wall('service-divider-east', 13.5, 0, 1, 0.5);
+    wall('service-stair-wall', 19, 0, 2, 0.5);
+    wall('service-door-lintel', 11, 0, 4, 0.5, 2.8);
+    wall('service-stair-lintel', 16, 0, 4, 0.5, 3.6);
+
+    // Lobby sight breaker: players pass on either side, then choose a route.
+    wall('lobby-baffle', 0, 7, 3.4, 0.65, 0, 3.1);
+    this.addAccent(0, 1.5, 7.34, 0.04, 2.3, 0.025);
+    cover('lobby-cover', -2.9, -3.5, 1.3, 1.2);
+    cover('archive-desk', -12.5, 5, 4, 0.8);
+    crate(-17, 9, 0, 2.1);
+    crate(-9, 10);
+    cover('archive-back-cover', -15, -7, 3.6, 0.7);
+    crate(-8.5, -12, 0, 2.2);
+    cover('service-desk', 14.5, 4, 4, 0.8);
+    crate(17.5, 10, 0, 2.0);
+    crate(8, -4);
+
+    // Three connected levels, with 0.20 m risers below the 0.44 m step height.
+    this.addBox({ x: 0, z: -20, y: 0, w: 40, d: 8, h: 3, name: 'north-terrace' });
+    this.addBox({ x: 16, z: -11, y: 0, w: 8, d: 10, h: 3, name: 'east-terrace' });
+    this.addBox({ x: 16, z: -20, y: 5.7, w: 8, d: 8, h: 0.3, name: 'upper-catwalk' });
+    this.addGrid(-19, 11, -23, -16.5, 3.003, 2, 0xb4c2cc, 0.12);
+    this.addGrid(12.5, 19, -15.5, -6.5, 3.003, 2, 0xb4c2cc, 0.12);
+    this.addGrid(12.5, 19, -23, -16.5, 6.003, 2, 0xb4c2cc, 0.12);
+    for (let i = 0; i < 15; i++) {
+      const depth = 8 / 15;
+      const top = (i + 1) * 0.2;
+      this.addBox({ x: 0, z: -8 - (i + 0.5) * depth, w: 4, d: depth + 0.012, y: 0, h: top, name: `central-step-${i}`, material: 'concreteLight', edge: 'edgeDim' });
+      this.addBox({ x: 16, z: 2 - (i + 0.5) * depth, w: 4, d: depth + 0.012, y: 0, h: top, name: `east-step-${i}`, material: 'concreteLight', edge: 'edgeDim' });
+      this.addBox({ x: 4 + (i + 0.5) * depth, z: -20, w: depth + 0.012, d: 3, y: 3, h: top, name: `catwalk-step-${i}`, material: 'concreteLight', edge: 'edgeDim' });
+      this.addAccent(0, top + 0.008, -8 - i * depth, 3.8, 0.01, 0.025, 'redSoft');
+      this.addAccent(16, top + 0.008, 2 - i * depth, 3.8, 0.01, 0.025, 'redSoft');
     }
 
-    // ---- north terrace: 3 m ----
-    this.addBox({ x: -5, z: -25.5, y: 0, w: 50, h: 3, d: 9, material: 'concrete', edge: 'edgeCool', name: 'north-terrace' });
-    this.addGrid(-30, 20, -30, -21, 3.002, 1, 0x8899a8, 0.1);
-    this.addGrid(-30, 20, -30, -21, 3.003, 5, 0xb6c3cd, 0.15);
+    // Enclose the gallery front; the central stairs enter through a doorway.
+    wall('gallery-front-west', -11, -16, 18, 0.45, 3);
+    wall('gallery-front-east', 7, -16, 10, 0.45, 3);
+    wall('gallery-door-lintel', 0, -16, 4, 0.45, 5.8);
+    this.addRailing(12, -11, 0, 10, 3, { axis: 'z' });
+    this.addRailing(13, -6, 2, 0, 3);
+    this.addRailing(19, -6, 2, 0, 3);
+    this.addRailing(12, -22.85, 0, 2.3, 6, { axis: 'z' });
+    this.addRailing(12, -17.15, 0, 2.3, 6, { axis: 'z' });
+    this.addRailing(16, -16, 8, 0, 6);
+    cover('gallery-cover', -11, -21.7, 3.8, 0.65, 3);
+    crate(-17, -19, 3);
+    cover('east-gallery-cover', 17.5, -12.7, 0.65, 2.7, 3);
+    cover('catwalk-cover', 16, -22.6, 3.6, 0.65, 6, 1.22);
 
-    // ---- east terrace: 3 m ----
-    this.addBox({ x: 25, z: -14, y: 0, w: 10, h: 3, d: 32, material: 'concrete', edge: 'edgeCool', name: 'east-terrace' });
-    this.addGrid(20, 30, -30, 2, 3.002, 1, 0x8899a8, 0.1);
-    this.addGrid(20, 30, -30, 2, 3.003, 5, 0xb6c3cd, 0.15);
-
-    // Red datum lines mark the elevation change.
-    this.addAccent(-5, 2.76, -20.965, 50, 0.035, 0.04, 'redSoft');
-    this.addAccent(19.965, 2.76, -14, 0.04, 0.035, 32, 'redSoft');
-
-    // ---- central stairs: ground -> north terrace ----
-    const stairSteps = 15;
-    const centralDepth = 8 / stairSteps;
-    for (let i = 0; i < stairSteps; i++) {
-      const top = ((i + 1) / stairSteps) * 3;
-      this.addBox({
-        x: 0,
-        z: -13 - (i + 0.5) * centralDepth,
-        y: 0,
-        w: 4,
-        h: top,
-        d: centralDepth + 0.012,
-        material: 'concreteLight',
-        edge: 'edgeDim',
-        name: `central-step-${i}`,
-      });
+    // Ceiling beams and a few local lights keep the line-art readable indoors.
+    for (const z of [-16, -4, 8, 20]) {
+      this.addBox({ x: 0, z, y: 8.95, w: 39, d: 0.22, h: 0.45, material: 'rail', edge: 'edgeDim', collide: false, bullet: false, shadow: false });
     }
-    // stair edge accents
-    for (let i = 0; i < stairSteps; i++) {
-      const top = ((i + 1) / stairSteps) * 3;
-      const z = -13 - (i + 0.5) * centralDepth;
-      this.addAccent(0, top + 0.006, z - centralDepth / 2 + 0.01, 3.84, 0.008, 0.025, 'redSoft');
-    }
-
-    // ---- east stairs: ground -> east terrace ----
-    const eastDepth = 8 / stairSteps;
-    for (let i = 0; i < stairSteps; i++) {
-      const top = ((i + 1) / stairSteps) * 3;
-      this.addBox({
-        x: 22,
-        z: 10 - (i + 0.5) * eastDepth,
-        y: 0,
-        w: 4,
-        h: top,
-        d: eastDepth + 0.012,
-        material: 'concreteLight',
-        edge: 'edgeDim',
-        name: `east-step-${i}`,
-      });
-    }
-
-    // ---- upper catwalk: deck -> 6 m ----
-    this.addBox({ x: 25.5, z: -25.5, y: 5.7, w: 9, h: 0.3, d: 9, material: 'concrete', edge: 'edgeBright', name: 'upper-catwalk' });
-    this.addGrid(21, 30, -30, -21, 6.002, 1, 0x91a2b0, 0.12);
-    this.addBox({ x: 29.55, z: -21.3, y: 3, w: 0.45, h: 2.7, d: 0.45, material: 'pillar', edge: 'edgeDim', name: 'catwalk-column-a' });
-    this.addBox({ x: 29.55, z: -29.55, y: 3, w: 0.45, h: 2.7, d: 0.45, material: 'pillar', edge: 'edgeDim', name: 'catwalk-column-b' });
-    this.addBox({ x: 22.1, z: -21.3, y: 3, w: 0.45, h: 2.7, d: 0.45, material: 'pillar', edge: 'edgeDim', name: 'catwalk-column-c' });
-    const catwalkDepth = 8 / stairSteps;
-    for (let i = 0; i < stairSteps; i++) {
-      const top = 3 + ((i + 1) / stairSteps) * 3;
-      this.addBox({
-        x: 13 + (i + 0.5) * catwalkDepth,
-        z: -27,
-        y: 3,
-        w: catwalkDepth + 0.012,
-        h: top - 3,
-        d: 4,
-        material: 'concreteLight',
-        edge: 'edgeDim',
-        name: `catwalk-step-${i}`,
-      });
-    }
-    this.addAccent(25.5, 6.01, -20.985, 9, 0.012, 0.03, 'redSoft');
-
-    // ---- terrace railings (segments leave stair openings) ----
-    this.addRailing(-16, -20.9, 28, 0, 3, { height: 1.0, axis: 'x' });
-    this.addRailing(11, -20.9, 18, 0, 3, { height: 1.0, axis: 'x' });
-    this.addRailing(19.95, -9.5, 0, 23, 3, { height: 1.0, axis: 'z' });
-    this.addRailing(27, 1.9, 6, 0, 3, { height: 1.0, axis: 'x' });
-    this.addRailing(21.1, -21.4, 0, 0.9, 6, { height: 0.95, axis: 'z' });
-    this.addRailing(21.1, -23.5, 0, 2.2, 6, { height: 0.95, axis: 'z' });
-    this.addRailing(25.5, -20.9, 9, 0, 6, { height: 0.95, axis: 'x' });
-
-    // ---- central monument ----
-    this.addBox({ x: 0, z: -2, y: 0, w: 7, h: 0.42, d: 5, material: 'concreteLight', edge: 'edgeBright', name: 'monument-base' });
-    this.addBox({ x: 0, z: -2, y: 0.42, w: 0.62, h: 2.4, d: 3.1, material: 'dark', edge: 'edgeBright', name: 'monument-slab' });
-    this.addAccent(0.325, 1.7, -2, 0.012, 1.8, 0.14, 'red');
-    this.addAccent(-3.0, 0.43, -2, 0.04, 0.01, 4.4, 'redSoft');
-
-    // ---- cover: low walls ----
-    this.addBox({ x: -11, z: 6, y: 0, w: 6.2, h: 1.28, d: 0.7, material: 'concreteLight', edge: 'edgeBright', name: 'barrier-west' });
-    this.addBox({ x: 12.5, z: -6.5, y: 0, w: 0.7, h: 1.28, d: 6.2, material: 'concreteLight', edge: 'edgeBright', name: 'barrier-east' });
-    this.addBox({ x: -18, z: -8, y: 0, w: 5.2, h: 1.28, d: 0.65, material: 'concreteLight', edge: 'edgeBright', name: 'barrier-nw' });
-    this.addBox({ x: 7, z: 17, y: 0, w: 5.4, h: 1.28, d: 0.65, material: 'concreteLight', edge: 'edgeBright', name: 'barrier-south' });
-    this.addBox({ x: -7, z: 20, y: 0, w: 0.65, h: 1.28, d: 5.0, material: 'concreteLight', edge: 'edgeBright', name: 'barrier-southwest' });
-    this.addBox({ x: -4.4, z: 23, y: 0, w: 3.2, h: 1.28, d: 0.65, material: 'concreteLight', edge: 'edgeBright', name: 'barrier-spawn-west' });
-    this.addBox({ x: 4.4, z: 23, y: 0, w: 3.2, h: 1.28, d: 0.65, material: 'concreteLight', edge: 'edgeBright', name: 'barrier-spawn-east' });
-    this.addBox({ x: 10.5, z: 4, y: 0, w: 4.4, h: 1.28, d: 0.7, material: 'concreteLight', edge: 'edgeBright', name: 'barrier-mid-east' });
-
-    // ---- cover: crates ----
-    const crate = (x, z, w, h, d, y = 0, mat = 'crate', edge = 'edgeBright', rot = 0) =>
-      this.addBox({ x, z, y, w, h, d, material: mat, edge, name: 'crate', rotationY: rot });
-
-    crate(-13, 11, 2.2, 1.8, 2.2);
-    crate(-13, 11, 1.1, 0.9, 1.1, 1.8, 'crateWarm');
-    crate(13.2, 12.4, 2.2, 2.2, 2.2, 0, 'crate', 'edgeBright', 0.12);
-    crate(15.4, 12.8, 1.35, 1.4, 1.35, 0, 'crateWarm', 'edgeBright', -0.08);
-    crate(-22, -16, 2.1, 2.2, 2.1, 0, 'crate', 'edgeBright', 0.18);
-    crate(8.1, -14.2, 1.7, 1.35, 1.7, 0, 'crateWarm', 'edgeBright', -0.15);
-    crate(18.5, 22, 2.2, 2.4, 2.2, 0, 'crate', 'edgeBright', 0.08);
-    crate(26.5, 10, 1.9, 1.6, 1.9, 0, 'crateWarm', 'edgeBright', 0.2);
-    crate(-26, 21, 2.4, 1.5, 2.4, 0, 'crate', 'edgeBright', -0.1);
-
-    // terrace cover
-    crate(-18, -26.5, 1.9, 1.6, 1.9, 3, 'crateWarm');
-    crate(-10.7, -26.4, 1.6, 1.3, 1.6, 3, 'crate');
-    this.addBox({ x: 8, z: -27.2, y: 3, w: 5.0, h: 1.28, d: 0.62, material: 'concreteLight', edge: 'edgeBright', name: 'terrace-cover-north' });
-    crate(27.3, -12.2, 1.7, 1.5, 1.7, 3, 'crateWarm');
-    this.addBox({ x: 26.5, z: -4.2, y: 3, w: 0.62, h: 1.28, d: 4.2, material: 'concreteLight', edge: 'edgeBright', name: 'terrace-cover-east' });
-    this.addBox({ x: 25.6, z: -27.8, y: 6, w: 4.4, h: 1.2, d: 0.55, material: 'concreteLight', edge: 'edgeBright', name: 'catwalk-cover' });
-    crate(28.1, -25.4, 1.3, 1.1, 1.3, 6, 'crate');
-
-    // ---- pillars ----
-    const pillarPositions = [
-      [-23, -14],
-      [-23, 10],
-      [15, -17],
-      [18, 24],
-      [-5, -17.5],
-      [14, -1.5],
-      [-27, -2],
+    const fixtures = [
+      [0, 3.4, 19], [0, 3.6, 10.5], [0, 3.6, -3],
+      [-12, 3.2, 7], [-13, 3.2, -9], [13, 3.2, 7],
+      [16, 7.8, -9], [-10, 7.8, -20], [16, 8.6, -20],
     ];
-    for (const [x, z] of pillarPositions) {
-      this.addBox({ x, z, y: 0, w: 1.25, h: 8.6, d: 1.25, material: 'pillar', edge: 'edgeBright', name: 'pillar' });
-      this.addAccent(x + 0.63, 4.2, z, 0.012, 5.5, 0.08, 'redSoft');
-    }
-
-    // ---- hanging light fixtures ----
-    const fixturePositions = [
-      [-13, 7.4, -8],
-      [12, 7.7, -7],
-      [0, 7.9, 10],
-      [23.5, 7.2, 4],
-    ];
-    for (const [x, y, z] of fixturePositions) {
-      this.addBox({ x, z, y, w: 2.6, h: 0.08, d: 0.5, material: 'light', edge: null, collide: false, bullet: false, shadow: false });
-      const cable = new THREE.Mesh(new THREE.BoxGeometry(0.018, 1.8, 0.018), M.rail);
-      cable.position.set(x, y + 0.9, z);
-      this.root.add(cable);
-      const light = new THREE.PointLight(0xdce5f2, 20, 17, 2);
-      light.position.set(x, y - 0.28, z);
+    for (const [x, y, z] of fixtures) {
+      this.addBox({ x, z, y, w: 2.4, d: 0.35, h: 0.07, material: 'light', edge: null, collide: false, bullet: false, shadow: false });
+      this.addBox({ x, z, y: y + 0.07, w: 0.025, d: 0.025, h: wallHeight - y - 0.07, material: 'rail', edge: null, collide: false, bullet: false, shadow: false });
+      const light = new THREE.PointLight(0xdce5ed, 48, 18, 2);
+      light.position.set(x, y - 0.15, z);
       this.root.add(light);
       this.fixtureLights.push(light);
     }
+    this.scene.add(new THREE.HemisphereLight(0xc9d9e8, 0x27303b, 1.6));
+    this.scene.add(new THREE.AmbientLight(0xa4b2c2, 0.8));
+    const key = new THREE.DirectionalLight(0xe6edf2, 1.5);
+    key.position.set(6, 9, 8);
+    // Only structural surfaces cast this shadow; the roof must not extinguish
+    // the indoor key light. Fixtures provide the visible lighting motivation.
+    key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.camera.left = -24;
+    key.shadow.camera.right = 24;
+    key.shadow.camera.top = 28;
+    key.shadow.camera.bottom = -28;
+    key.shadow.camera.far = 70;
+    key.shadow.normalBias = 0.025;
+    this.scene.add(key);
+    this.root.getObjectByName('ceiling').castShadow = false;
+    this.scene.fog = new THREE.FogExp2(0x111820, 0.008);
+    this.scene.background = new THREE.Color(0x111820);
 
-    // ---- signage ----
-    this.addSign('ATRIUM', 'LEVEL 09 / PRIVATE FLOOR', new THREE.Vector3(-2, 6.25, -30.38), [12, 3], 0);
-    this.addSign('NO EXIT', 'STAIRWELL SEALED', new THREE.Vector3(30.38, 5.4, -4), [7.5, 1.875], -Math.PI / 2);
-    this.addSign('01', 'FLOOR', new THREE.Vector3(-30.38, 5.1, 12), [4.2, 1.05], Math.PI / 2);
-
-    // A chalk outline adds a hint of the story without a cutscene.
-    this.addBodyOutline(-3.4, 10.5, 0.32);
-
-    // ---- distant skyline ----
-    const skylineMat = new THREE.MeshBasicMaterial({ color: 0x090d13 });
-    const skylineEdge = new THREE.LineBasicMaterial({ color: 0x5d6c7b, transparent: true, opacity: 0.13 });
-    const skylineSpecs = [
-      [-52, -70, 15, 13, 16],
-      [-34, -82, 10, 24, 13],
-      [-12, -76, 14, 18, 12],
-      [12, -88, 18, 30, 16],
-      [38, -73, 13, 20, 15],
-      [62, -55, 20, 16, 18],
-      [-68, -38, 18, 18, 17],
-      [54, 18, 16, 13, 20],
-      [66, -8, 12, 22, 14],
-    ];
-    for (const [x, z, w, h, d] of skylineSpecs) {
-      const geo = new THREE.BoxGeometry(w, h, d);
-      const mesh = new THREE.Mesh(geo, skylineMat);
-      mesh.position.set(x, h / 2 - 0.5, z);
-      mesh.rotation.y = Math.random() * 0.4;
-      this.root.add(mesh);
-      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), skylineEdge);
-      mesh.add(edges);
-    }
-
-    // ---- sky details ----
-    const starGeo = new THREE.BufferGeometry();
-    const starPos = [];
-    for (let i = 0; i < 380; i++) {
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.random() * Math.PI * 0.45;
-      const r = 110 + Math.random() * 70;
-      starPos.push(Math.cos(theta) * Math.cos(phi) * r, Math.sin(phi) * r + 9, Math.sin(theta) * Math.cos(phi) * r);
-    }
-    starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
-    const stars = new THREE.Points(
-      starGeo,
-      new THREE.PointsMaterial({ color: 0xb8c4ce, size: 0.24, sizeAttenuation: true, transparent: true, opacity: 0.55, fog: false }),
-    );
-    this.root.add(stars);
-
-    const moon = new THREE.Mesh(
-      new THREE.CircleGeometry(8.5, 48),
-      new THREE.MeshBasicMaterial({ color: 0xd5d0c1, fog: false, toneMapped: false }),
-    );
-    moon.position.set(27, 33, -92);
-    this.root.add(moon);
-    const moonHalo = new THREE.Mesh(
-      new THREE.CircleGeometry(12.5, 48),
-      new THREE.MeshBasicMaterial({ color: 0x929ca6, transparent: true, opacity: 0.09, fog: false, toneMapped: false }),
-    );
-    moonHalo.position.copy(moon.position);
-    moonHalo.position.z += 0.1;
-    this.root.add(moonHalo);
-
-    // ---- dust ----
-    const dustGeo = new THREE.BufferGeometry();
-    const dustPos = [];
-    for (let i = 0; i < 280; i++) {
-      dustPos.push((Math.random() - 0.5) * 58, 0.4 + Math.random() * 8.2, (Math.random() - 0.5) * 58);
-    }
-    dustGeo.setAttribute('position', new THREE.Float32BufferAttribute(dustPos, 3));
-    this.dust = new THREE.Points(
-      dustGeo,
-      new THREE.PointsMaterial({
-        color: 0xd7dee4,
-        size: 0.035,
-        transparent: true,
-        opacity: 0.32,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      }),
-    );
-    this.root.add(this.dust);
-
-    // ---- lighting ----
-    const hemi = new THREE.HemisphereLight(0x9db2d4, 0x070a0f, 2.0);
-    this.scene.add(hemi);
-    const ambient = new THREE.AmbientLight(0x27313d, 0.55);
-    this.scene.add(ambient);
-
-    const moonLight = new THREE.DirectionalLight(0xdde6f2, 3.15);
-    moonLight.position.set(22, 38, -26);
-    moonLight.castShadow = true;
-    moonLight.shadow.mapSize.set(2048, 2048);
-    moonLight.shadow.camera.left = -38;
-    moonLight.shadow.camera.right = 38;
-    moonLight.shadow.camera.top = 38;
-    moonLight.shadow.camera.bottom = -38;
-    moonLight.shadow.camera.near = 1;
-    moonLight.shadow.camera.far = 100;
-    moonLight.shadow.bias = -0.0004;
-    moonLight.shadow.normalBias = 0.02;
-    this.scene.add(moonLight);
-
-    const redRim = new THREE.DirectionalLight(0xff233d, 0.55);
-    redRim.position.set(-22, 8, 24);
-    this.scene.add(redRim);
-
-    const fill = new THREE.PointLight(0x9bb1cc, 55, 32, 2);
-    fill.position.set(0, 12, 14);
-    this.scene.add(fill);
-
-    // A few emissive red accents near the terrace.
-    const redLightA = new THREE.PointLight(0xff213b, 14, 10, 2);
-    redLightA.position.set(-5, 2.8, -20.5);
-    this.scene.add(redLightA);
-    const redLightB = new THREE.PointLight(0xff213b, 11, 9, 2);
-    redLightB.position.set(19.7, 2.8, -14);
-    this.scene.add(redLightB);
-
-    this.scene.fog = new THREE.FogExp2(0x05070a, 0.0105);
+    this.addSign('RECEPTION', '01 / PRIVATE FLOOR', new THREE.Vector3(0, 3.25, 14.28), [4.8, 0.8]);
+    this.addSign('ARCHIVE', '02 / WEST WING', new THREE.Vector3(-4.73, 3.15, 4), [2.6, 0.65], Math.PI / 2);
+    this.addSign('SERVICE', '03 / EAST WING', new THREE.Vector3(4.73, 3.15, 4), [2.6, 0.65], -Math.PI / 2);
+    this.addSign('GALLERY', '+03 / UPPER ACCESS', new THREE.Vector3(0, 4.2, -23.58), [6, 1.5]);
+    this.addSign('CONTROL', '+06 / CATWALK', new THREE.Vector3(16, 7.6, -23.58), [4, 1]);
+    this.addBodyOutline(-2.5, 10.5, 0.32);
   }
-
   update(dt) {
     this.time += dt;
     if (this.dust) this.dust.rotation.y += dt * 0.0035;
@@ -614,30 +457,46 @@ export class World {
   }
 
   moveHorizontal(position, dx, dz, radius, height, feet, stepHeight = 0.42) {
-    let x = position.x + dx;
-    let z = position.z;
-
-    if (dx !== 0) {
-      for (const c of this.colliders) {
-        if (!this.verticalOverlap(c, feet, height, stepHeight)) continue;
-        if (!circleTouchesBox(x, z, radius, c)) continue;
-        if (dx > 0) x = Math.min(x, c.minX - radius);
-        else x = Math.max(x, c.maxX + radius);
+    // Small steps prevent tunnelling. Project along the actual contact normal,
+    // so brushing a corner slides around it instead of snapping to a whole face.
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (radius * 0.45)));
+    const skin = 0.00001;
+    for (let step = 0; step < steps; step++) {
+      position.x += dx / steps;
+      position.z += dz / steps;
+      for (let pass = 0; pass < 8; pass++) {
+        let corrected = false;
+        for (const c of this.colliders) {
+          if (!this.verticalOverlap(c, feet, height, stepHeight)) continue;
+          const nx = clamp(position.x, c.minX, c.maxX);
+          const nz = clamp(position.z, c.minZ, c.maxZ);
+          const ox = position.x - nx;
+          const oz = position.z - nz;
+          const distanceSq = ox * ox + oz * oz;
+          if (distanceSq >= radius * radius) continue;
+          if (distanceSq > 1e-12) {
+            const distance = Math.sqrt(distanceSq);
+            const push = (radius - distance + skin) / distance;
+            position.x += ox * push;
+            position.z += oz * push;
+          } else {
+            // Recover a genuine overlap using its nearest exit, independent of
+            // input direction. This also handles a spawn/reset touching cover.
+            const exits = [
+              [position.x - c.minX, c.minX - radius - skin, null],
+              [c.maxX - position.x, c.maxX + radius + skin, null],
+              [position.z - c.minZ, null, c.minZ - radius - skin],
+              [c.maxZ - position.z, null, c.maxZ + radius + skin],
+            ];
+            const exit = exits.reduce((a, b) => a[0] < b[0] ? a : b);
+            if (exit[1] !== null) position.x = exit[1];
+            else position.z = exit[2];
+          }
+          corrected = true;
+        }
+        if (!corrected) break;
       }
     }
-
-    z += dz;
-    if (dz !== 0) {
-      for (const c of this.colliders) {
-        if (!this.verticalOverlap(c, feet, height, stepHeight)) continue;
-        if (!circleTouchesBox(x, z, radius, c)) continue;
-        if (dz > 0) z = Math.min(z, c.minZ - radius);
-        else z = Math.max(z, c.maxZ + radius);
-      }
-    }
-
-    position.x = x;
-    position.z = z;
   }
 
   walkableTop(x, z, radius, maxTop) {
@@ -696,8 +555,71 @@ export class World {
     }
     return top;
   }
+
+  findRoute(from, target, zone) {
+    const goal=target.clone(); goal.y=from.y;
+    const inside=p=>p.x>=zone[0]&&p.x<=zone[1]&&p.z>=zone[2]&&p.z<=zone[3];
+    if (inside(goal) && clearRoute(this,from,goal)) return [goal];
+    const nodes=this.navigationNodes;
+    const eligible=nodes.map(p=>p.y===from.y&&inside(p));
+    const distances=nodes.map(()=>Infinity), previous=nodes.map(()=>-1), closed=new Set();
+    nodes.forEach((p,i)=> { if(eligible[i]&&clearRoute(this,from,p)) distances[i]=from.distanceTo(p); });
+    let end=-1, best=Infinity;
+    for(let step=0;step<nodes.length;step++) {
+      let i=-1;
+      distances.forEach((d,j)=>{ if(!closed.has(j)&&Number.isFinite(d)&&(i<0||d<distances[i])) i=j; });
+      if(i<0) break;
+      closed.add(i);
+      const canFinish=inside(goal)&&clearPosition(this,goal)&&clearRoute(this,nodes[i],goal);
+      const score=distances[i]+nodes[i].distanceTo(goal)*(canFinish?1:3)+ (canFinish?0:100);
+      if(score<best) { best=score; end=i; }
+      for(const j of this.navigationEdges[i]) {
+        if(!eligible[j]) continue;
+        const next=distances[i]+nodes[i].distanceTo(nodes[j]);
+        if(next<distances[j]) { distances[j]=next; previous[j]=i; }
+      }
+    }
+    if(end<0) return [];
+    const path=[];
+    for(let i=end;i>=0;i=previous[i]) path.unshift(nodes[i].clone());
+    if(inside(goal)&&clearPosition(this,goal)&&clearRoute(this,path.at(-1),goal)) path.push(goal);
+    return path;
+  }
+
+  atExit(position) {
+    const e=this.exit;
+    return !!e && Math.abs(position.y-e.y)<0.35 && position.x>=e.minX && position.x<=e.maxX && position.z>=e.minZ && position.z<=e.maxZ;
+  }
+
+  exitDistance(position) {
+    if(!this.route) return 0;
+    let closest=Infinity, remaining=0, tail=0;
+    for(let i=this.route.length-2;i>=0;i--) {
+      const a=this.route[i], b=this.route[i+1], delta=b.clone().sub(a), length=delta.length();
+      const t=Math.max(0,Math.min(1,position.clone().sub(a).dot(delta)/(length*length)));
+      const distance=position.distanceTo(a.clone().addScaledVector(delta,t));
+      if(distance<closest) { closest=distance; remaining=tail+length*(1-t); }
+      tail+=length;
+    }
+    return Math.ceil(remaining);
+  }
+
+  dispose() {
+    const geometries=new Set(), materials=new Set(), textures=new Set();
+    for(const object of this.sceneObjects) {
+      object.traverse(child=> {
+        if(child.geometry) geometries.add(child.geometry);
+        if(child.material) for(const material of Array.isArray(child.material)?child.material:[child.material]) materials.add(material);
+        if(child.isLight) child.dispose?.();
+      });
+      this.scene.remove(object);
+    }
+    for(const material of materials) { for(const value of Object.values(material)) if(value?.isTexture) textures.add(value); material.dispose(); }
+    for(const texture of textures) texture.dispose();
+    for(const geometry of geometries) geometry.dispose();
+  }
 }
 
-export function createWorld(scene) {
-  return new World(scene);
+export function createWorld(scene, mapId = 'hotel') {
+  return new World(scene, mapId);
 }

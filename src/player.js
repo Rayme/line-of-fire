@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { peekOffset, sweepFraction } from './peek.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -35,7 +36,7 @@ export class Player {
     this.callbacks = callbacks;
     this.game = null;
 
-    this.position = new THREE.Vector3(0, 0, 27);
+    this.position = this.world.spawn.clone();
     this.velocity = new THREE.Vector3();
     this.radius = 0.34;
     this.standHeight = 1.8;
@@ -50,6 +51,9 @@ export class Player {
     this.yaw = 0;
     this.pitch = 0;
     this.roll = 0;
+    this.lean = 0;
+    this.leanOffset = new THREE.Vector3();
+    this.peekAmount = 0;
     this.grounded = true;
     this.crouching = false;
     this.sprinting = false;
@@ -205,6 +209,8 @@ export class Player {
     this.yaw = yaw;
     this.pitch = 0;
     this.roll = 0;
+    this.lean = this.peekAmount = 0;
+    this.leanOffset.set(0,0,0);
     this.grounded = true;
     this.crouching = false;
     this.sprinting = false;
@@ -262,21 +268,22 @@ export class Player {
   // ---------------------------------------------------------------- camera
 
   getEyePosition(target = new THREE.Vector3()) {
-    return target.set(this.position.x, this.position.y + this.eyeHeight, this.position.z);
+    return target.copy(this.position).add(V(0,this.eyeHeight,0)).add(this.leanOffset);
   }
 
   getChestPoint(target = new THREE.Vector3()) {
-    return target.set(this.position.x, this.position.y + this.height * 0.64, this.position.z);
+    return target.copy(this.position).add(V(0,this.height*0.64,0)).addScaledVector(this.leanOffset,0.45);
   }
 
   getHeadSphere(target = new THREE.Sphere()) {
-    target.center.set(this.position.x, this.position.y + this.eyeHeight, this.position.z);
+    this.getEyePosition(target.center);
     target.radius = 0.17;
     return target;
   }
 
   getBodySphere(target = new THREE.Sphere()) {
     target.center.set(this.position.x, this.position.y + this.height * 0.57, this.position.z);
+    target.center.addScaledVector(this.leanOffset,0.4);
     target.radius = 0.36;
     return target;
   }
@@ -299,17 +306,25 @@ export class Player {
     const shakeY = this.shake * (Math.random() - 0.5) * 0.03;
     const shakeRoll = this.shake * (Math.random() - 0.5) * 0.035;
 
-    this.camera.position.set(
-      this.position.x + bobX + shakeX,
-      this.position.y + this.eyeHeight + bobY + this.landingDip + shakeY + (this.dead ? 0 : 0),
-      this.position.z,
-    );
-    this.roll = (this.sprinting ? -this.strafe * 0.012 : 0) + wobble + shakeRoll + this.deathRoll;
+    this.getEyePosition(this.camera.position);
+    // Cosmetic bob/shake is swept as well so a leaning camera cannot clip a corner.
+    const cosmetic=V(bobX+shakeX,bobY+this.landingDip+shakeY,0);
+    this.camera.position.addScaledVector(cosmetic,sweepFraction(this.world,this.camera.position,cosmetic,0.17));
+    this.roll = -this.peekAmount*0.16 + (this.sprinting ? -this.strafe * 0.012 : 0) + wobble + shakeRoll + this.deathRoll;
     this.camera.rotation.set(this.pitch + wobble * 0.7, this.yaw, this.roll);
     this.camera.updateMatrixWorld(true);
   }
 
   // ---------------------------------------------------------------- main update
+
+  updatePeek(dt) {
+    const requested=this.dead || this.sprinting ? 0 : Number(this.input.isDown('KeyE'))-Number(this.input.isDown('KeyQ'));
+    this.lean=damp(this.lean,requested,12,dt);
+    const origin=this.position.clone().add(V(0,this.eyeHeight,0));
+    const right=V(Math.cos(this.yaw),0,-Math.sin(this.yaw));
+    this.leanOffset.copy(peekOffset(this.world,origin,right,this.lean));
+    this.peekAmount=this.leanOffset.dot(right)/0.52;
+  }
 
   update(dt) {
     this.time += dt;
@@ -360,6 +375,7 @@ export class Player {
     if (this.sprinting) speed = 9.1;
     if (this.crouching) speed = 3.0;
     if (this.aiming) speed = Math.min(speed, 3.5);
+    if (this.input.isDown('KeyQ') || this.input.isDown('KeyE')) speed=Math.min(speed,3.2);
     speed *= speedFactor;
 
     let wishX = 0;
@@ -478,16 +494,13 @@ export class Player {
 
     this.updateADS(dt);
     this.updateWeapon(dt);
+    this.updatePeek(dt);
     this.updateCamera(dt);
 
     // Fire after the camera is current, so the shot goes exactly where the
     // crosshair points on this frame.
-    if (this.input.mouse[0] && !this.reloading && this.fireCooldown <= 0 && !this.sprinting) {
+    if (this.input.consumeMouse(0) && !this.reloading && this.fireCooldown <= 0 && !this.sprinting) {
       this.tryFire();
-    } else if (this.input.mouse[0] && this.ammo === 0 && !this.reloading && this.fireCooldown <= 0) {
-      this.audio.emptyClick();
-      this.fireCooldown = 0.28;
-      this.startReload();
     }
 
     // aim info after camera is stable
@@ -588,7 +601,7 @@ export class Player {
   }
 
   tryFire() {
-    if (this.reloading || this.dead) return;
+    if (this.reloading || this.dead || this.fireCooldown > 0) return;
     if (this.ammo <= 0) {
       this.audio.emptyClick();
       this.fireCooldown = 0.25;
@@ -659,7 +672,7 @@ export class Player {
       hit,
       ammo: this.ammo,
     });
-    this.callbacks.alertEnemies(this.position.clone(), 52, 'gunshot');
+    this.callbacks.alertEnemies(this.position.clone(), 26, 'gunshot');
   }
 
   startReload() {
@@ -715,6 +728,8 @@ export class Player {
   die(cause) {
     if (this.dead) return;
     this.dead = true;
+    this.lean=this.peekAmount=0;
+    this.leanOffset.set(0,0,0);
     this.deathCause = cause;
     this.deathTimer = 0;
     this.reloading = false;
@@ -743,6 +758,8 @@ export class Player {
 
   getDebugState() {
     return {
+      peek: +this.peekAmount.toFixed(3),
+      head: this.getHeadSphere().center.toArray(),
       x: +this.position.x.toFixed(2),
       y: +this.position.y.toFixed(2),
       z: +this.position.z.toFixed(2),

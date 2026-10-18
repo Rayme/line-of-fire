@@ -21,12 +21,13 @@
     <section id="hud" class="hidden" aria-live="polite">
       <div class="hud-top">
         <div class="mission-block">
-          <div class="eyebrow"><span class="live-dot"></span>CASE 01 // THE ATRIUM</div>
-          <h2>CLEAR THE FLOOR</h2>
+          <div class="eyebrow"><span class="live-dot"></span><span id="mission-label">CASE 02 // HOTEL CORRIDORS</span></div>
+          <h2 id="mission-title">REACH THE SAFE EXIT</h2>
           <div class="objective-line">
             <span>HOSTILES</span>
             <strong id="enemy-count">07</strong>
           </div>
+          <div id="exit-guidance" class="exit-guidance"></div>
         </div>
         <div class="condition-block">
           <div id="condition-lines"></div>
@@ -47,6 +48,7 @@
           <div class="note-line"><span>WASD</span> 移动</div>
           <div class="note-line"><span>SHIFT</span> 冲刺</div>
           <div class="note-line"><span>C</span> 蹲伏</div>
+          <div class="note-line"><span>Q / E</span> 探身</div>
           <div class="note-line"><span>R</span> 换弹</div>
         </div>
 
@@ -70,11 +72,11 @@
       <div id="toast" aria-hidden="true"></div>
       <div id="intro-card" aria-hidden="true">
         <div class="intro-rule"></div>
-        <div class="intro-kicker">THE ATRIUM // 7 HOSTILES</div>
+        <div class="intro-kicker">THE INTERIOR // 7 HOSTILES</div>
         <div class="intro-title">THEY SHOOT IN THREES</div>
         <div class="intro-sub">两枪躯干，一枪头。<br />别停在原地。</div>
       </div>
-      <div id="lock-hint" class="hidden">点击画面锁定鼠标</div>
+      <div id="lock-hint" class="hidden">点击画面锁定鼠标；若无法锁定，请在独立浏览器中打开</div>
     </section>
 
     <!-- ===================== MAIN MENU ===================== -->
@@ -84,28 +86,28 @@
         <header class="menu-header">
           <span>LINE OF FIRE</span>
           <span class="header-center">A MINIMALIST FIRST-PERSON SHOOTER</span>
-          <span>SP // 001</span>
+          <label class="map-picker">关卡 <select id="map-select" aria-label="选择地图"><option value="hotel">酒店回廊 · 抵达出口</option><option value="interior">内区 · 清场训练</option></select></label>
         </header>
 
         <div class="menu-main">
           <div class="menu-kicker"><span></span> ONE MAN. ONE PISTOL. ONE FLOOR.</div>
           <h1>LINE<br /><span>OF FIRE</span></h1>
-          <p class="tagline">七个人。一把手枪。<br />他们出手之前，会先告诉你。</p>
+          <p class="tagline" id="mission-tagline">酒店回廊。只有一条出路。<br />沿红色地毯推进，抵达安全出口。</p>
 
           <button id="start-button" class="primary-button" type="button">
             <span class="button-index">01</span>
-            <span class="button-copy">进入中庭<em>ENTER THE ATRIUM</em></span>
+            <span class="button-copy">进入内区<em>ENTER THE INTERIOR</em></span>
             <span class="button-arrow">→</span>
           </button>
 
           <div class="briefing">
             <div class="brief-cell">
               <label>目标 / OBJECTIVE</label>
-              <p>清除中庭内所有武装人员。</p>
+              <p id="briefing-objective">抵达安全出口即可获胜，无需清除所有敌人。</p>
             </div>
             <div class="brief-cell">
               <label>伤害 / DAMAGE</label>
-              <p>头部一击致命。躯干两枪倒地。</p>
+              <p>双方头部一击致命。躯干第三枪倒地。</p>
             </div>
             <div class="brief-cell alert-cell">
               <label>警告 / DOCTRINE</label>
@@ -116,11 +118,12 @@
           <div class="controls-strip">
             <div><kbd>W A S D</kbd><span>移动</span></div>
             <div><kbd>鼠标</kbd><span>瞄准</span></div>
-            <div><kbd>左键</kbd><span>射击</span></div>
+            <div><kbd>左键</kbd><span>单发射击</span></div>
             <div><kbd>右键</kbd><span>瞄准</span></div>
             <div><kbd>SHIFT</kbd><span>冲刺</span></div>
             <div><kbd>空格</kbd><span>跳跃</span></div>
             <div><kbd>C</kbd><span>蹲伏</span></div>
+            <div><kbd>Q / E</kbd><span>左右探身</span></div>
             <div><kbd>R</kbd><span>换弹</span></div>
           </div>
         </div>
@@ -147,7 +150,7 @@
           <button id="pause-menu-button" class="ghost-button" type="button">返回标题 / TITLE</button>
         </div>
         <div class="pause-controls">
-          <span>WASD 移动</span><span>左键 射击</span><span>右键 瞄准</span><span>R 换弹</span><span>SHIFT 冲刺</span><span>C 蹲伏</span>
+          <span>WASD 移动</span><span>左键 射击</span><span>右键 瞄准</span><span>R 换弹</span><span>SHIFT 冲刺</span><span>C 蹲伏</span><span>Q / E 左右探身</span>
         </div>
       </div>
     </section>
@@ -162,7 +165,7 @@
           <div><label>TIME</label><strong id="stat-time">--:--</strong></div>
           <div><label>ACCURACY</label><strong id="stat-accuracy">--%</strong></div>
           <div><label>HEADSHOTS</label><strong id="stat-headshots">--</strong></div>
-          <div><label>HOSTILES</label><strong id="stat-kills">--</strong></div>
+          <div><label>NEUTRALIZED</label><strong id="stat-kills">--</strong></div>
         </div>
         <div class="panel-actions horizontal">
           <button id="restart-button" class="primary-button compact" type="button">

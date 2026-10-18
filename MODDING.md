@@ -63,7 +63,10 @@ addHit(new THREE.BoxGeometry(0.18, 0.85, 0.25), 'limb', 0.13, 0.43, 0);
 - 躯干中枪/被击倒：`takeBullet()`、`neutralize()`。
 - 倒地动画：`updateNeutralized()`。
 - 追击/横移：`updateMovement()`。
+- Q/E 探身与碰撞限制：`src/player.js` 的 `updatePeek()` 与 `src/peek.js`；敌人通过 `leanPivot` 同步上身、枪口和命中盒，`src/tactics.js` 中的 `findCover()` 选择左右探身角度。
 - 瞄准与射击：`aimGun()`、`updateLaser()`、`fireCurrentShot()`。
+- 警戒/举枪/下蹲/迈步：`animateIdle()`、`updateArms()`；上身、膝关节、手臂和命中盒共享变换，改动作时也要检查动态的 `getHeadSphere()` / `getChestPoint()`。
+- 掩体行为：`updateMovement()`、`retreatToCover()`；`src/tactics.js` 从实体碰撞体中选取隐藏点和探出点，并检查通路与射界。`coverPhase` 可通过调试接口查看。
 
 ### 如果以后换成 GLB 人物
 
@@ -78,6 +81,8 @@ addHit(new THREE.BoxGeometry(0.18, 0.85, 0.25), 'limb', 0.13, 0.43, 0);
 ## 地图从哪里改
 
 主要文件：`src/world.js`
+
+默认酒店关卡在 `src/hotel.js` 的 `buildHotel()` 中构造；`HOTEL_ROUTE` 定义主要步行路线与出口距离，`navigationNodes` 用于同楼层追击绕障碍，`enemySpecs` 包含十六名守卫和 `aggression` 参数，`exit` 是 6 m 楼层的真实胜利触发区域。900 号起始客房通过转角玄关遮挡开局视线，走廊宽度为 6 m；`furnishings()` 创建床、电视和家具，细小装饰按材质合并为实例，地毯与电视画面由 Canvas 生成并随单文件离线运行。调整布局时需一起检查这些数据。旧内区保留在 `World.build()`，可从标题页切换。
 
 地图由 `World.build()` 里的声明式调用组成，拼装顺序就是执行顺序：
 
@@ -98,11 +103,11 @@ this.addBox({ x, z, y, w, h, d, material, edge, collide, bullet, name });
 玩家出生点：
 
 ```js
-this.spawn = new THREE.Vector3(0, 0, 27);
+this.spawn = new THREE.Vector3(0, 0, 20);
 this.spawnYaw = 0;
 ```
 
-敌人出生点和活动区域在 `src/enemies.js` 的 `ENEMY_SPECS`：
+旧内区敌人出生点和活动区域在 `src/enemies.js` 的 `ENEMY_SPECS`；酒店使用 `src/hotel.js` 中的 `enemySpecs`：
 
 ```js
 { x, z, floor, heading, accuracy, zone: [minX, maxX, minZ, maxZ], reaction }
@@ -122,7 +127,7 @@ this.spawnYaw = 0;
 
 ```js
 export const atrium = {
-  spawn: [0, 0, 27],
+  spawn: [0, 0, 20],
   walls: [...],
   cover: [...],
   stairs: [...],

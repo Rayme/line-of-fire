@@ -284,7 +284,7 @@ body.critical #vignette {
 }
 
 #menu::after {
-  content: "SCENE 01 / ATRIUM / 03:14";
+  content: attr(data-scene);
   position: fixed;
   z-index: 1;
   right: 28px;
@@ -308,7 +308,8 @@ body.critical #vignette {
 }
 
 .menu-frame button,
-.menu-frame a {
+.menu-frame a,
+.menu-frame select {
   pointer-events: auto;
 }
 
@@ -1175,3 +1176,7 @@ kbd {
   .brief-cell { min-height: 78px; padding-top: 13px; padding-bottom: 13px; }
   .controls-strip { margin-top: 13px; }
 }
+
+.map-picker { display:flex; align-items:center; gap:10px; font-size:10px; letter-spacing:1px; }
+.map-picker select { background:#10151c; color:#e5e5df; border:1px solid #58606a; padding:7px 9px; font:inherit; max-width:230px; }
+.exit-guidance { margin-top:10px; color:#b7dccc; font:11px var(--mono); letter-spacing:1.4px; }

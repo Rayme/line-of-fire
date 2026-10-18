@@ -43,8 +43,9 @@ fs.writeFileSync(path.join(dist, 'style.css'), css);
 
 // A single self-contained file is the easiest way to play: double-click it.
 const inlineHtml = html
-  .replace('<link rel="stylesheet" href="./style.css" />', `<style>\n${css}\n</style>`)
-  .replace('<script src="./game.js"></script>', `<script>\n${js.replace(/<\/script/gi, '<\\/script')}\n</script>`);
+  // Function replacements preserve literal $&, $` and $' in bundled code.
+  .replace('<link rel="stylesheet" href="./style.css" />', () => `<style>\n${css}\n</style>`)
+  .replace('<script src="./game.js"></script>', () => `<script>\n${js.replace(/<\/script/gi, '<\\/script')}\n</script>`);
 
 fs.writeFileSync(path.join(dist, 'LineOfFire.html'), inlineHtml);
 fs.writeFileSync(path.join(root, 'LINE_OF_FIRE.html'), inlineHtml);

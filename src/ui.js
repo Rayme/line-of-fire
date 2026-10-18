@@ -5,6 +5,7 @@ export class UI {
     this.hud = $('hud');
     this.menu = $('menu');
     this.pause = $('pause');
+    this.pauseCopy = document.querySelector('.pause-panel .panel-copy');
     this.end = $('end');
     this.enemyCount = $('enemy-count');
     this.conditionLines = $('condition-lines');
@@ -53,6 +54,7 @@ export class UI {
 
   bind(handlers) {
     this.startButton.addEventListener('click', () => handlers.start());
+    $('map-select').addEventListener('change', event => handlers.map(event.target.value));
     this.resumeButton.addEventListener('click', () => handlers.resume());
     this.pauseRestartButton.addEventListener('click', () => handlers.restart());
     this.pauseMenuButton.addEventListener('click', () => handlers.menu());
@@ -83,7 +85,8 @@ export class UI {
     this.setCondition(0);
   }
 
-  showPause() {
+  showPause(message = '枪声还在等你。') {
+    this.pauseCopy.textContent = message;
     this.pause.classList.remove('hidden');
     this.lockHint.classList.add('hidden');
   }
@@ -95,10 +98,10 @@ export class UI {
   showEnd({ victory, reason, stats }) {
     this.end.classList.remove('hidden', 'victory', 'death');
     this.end.classList.add(victory ? 'victory' : 'death');
-    this.endTitle.textContent = victory ? 'FLOOR CLEARED' : 'YOU WERE HIT';
+    this.endTitle.textContent = victory ? this.mission === 'escape' ? 'EXTRACTED' : 'FLOOR CLEARED' : 'YOU WERE HIT';
     this.endKicker.textContent = victory ? 'MISSION REPORT // COMPLETE' : 'MISSION REPORT // TERMINATED';
     this.endCopy.textContent = victory
-      ? '中庭已清空。你还在呼吸。'
+      ? this.mission === 'escape' ? '已抵达安全出口。你活着离开了酒店。' : '内区已清空。你还在呼吸。'
       : reason === 'head'
         ? '一枪。结果已经写好了。'
         : reason === 'body'
@@ -134,6 +137,29 @@ export class UI {
   setEnemyCount(count) {
     const display = String(Math.max(0, count)).padStart(2, '0');
     if (this.enemyCount.textContent !== display) this.enemyCount.textContent = display;
+  }
+
+  setMission(world, total) {
+    const hotel = world.id === 'hotel';
+    this.mission = world.objective;
+    $('map-select').value = world.id;
+    $('mission-label').textContent = hotel ? 'CASE 02 // HOTEL CORRIDORS' : 'CASE 01 // THE INTERIOR';
+    $('mission-title').textContent = hotel ? 'REACH THE SAFE EXIT' : 'CLEAR THE FLOOR';
+    $('exit-guidance').classList.toggle('hidden', !hotel);
+    $('mission-tagline').innerHTML = hotel ? '酒店回廊。只有一条出路。<br />沿红色地毯推进，抵达安全出口。' : '七个人。一把手枪。<br />他们出手之前，会先告诉你。';
+    this.startButton.querySelector('.button-copy').innerHTML = hotel ? '进入酒店<em>ENTER THE HOTEL</em>' : '进入内区<em>ENTER THE INTERIOR</em>';
+    $('briefing-objective').textContent = hotel ? '抵达安全出口即可获胜，无需清除所有敌人。' : '逐室推进，清除内区所有武装人员。';
+    this.menu.querySelector('.menu-kicker').innerHTML = hotel ? '<span></span> ONE MAN. ONE PISTOL. ONE WAY OUT.' : '<span></span> ONE MAN. ONE PISTOL. ONE FLOOR.';
+    this.menu.dataset.scene = hotel ? 'SCENE 02 / HOTEL / 03:27' : 'SCENE 01 / INTERIOR / 03:14';
+    this.introCard.querySelector('.intro-kicker').textContent = hotel ? `HOTEL // ${total} HOSTILES` : `THE INTERIOR // ${total} HOSTILES`;
+    this.introCard.querySelector('.intro-title').textContent = hotel ? 'FIND THE SAFE EXIT' : 'THEY SHOOT IN THREES';
+    this.introCard.querySelector('.intro-sub').innerHTML = hotel ? '沿红色地毯与楼梯前进。<br />活着抵达出口，不必清场。' : '两枪躯干，一枪头。<br />别停在原地。';
+    this.setEnemyCount(total); this.setExitDistance(world.exitDistance(world.spawn));
+  }
+
+  setExitDistance(distance) {
+    const text = `安全出口 · 约 ${distance} M`;
+    if ($('exit-guidance').textContent !== text) $('exit-guidance').textContent = text;
   }
 
   setCondition(level) {

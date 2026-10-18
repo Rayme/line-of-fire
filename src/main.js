@@ -68,7 +68,9 @@ class Game {
       resume: () => this.resumeGame(),
       restart: () => this.startGame(),
       menu: () => this.returnToMenu(),
+      map: id => this.changeMap(id),
     });
+    this.ui.setMission(this.world, this.enemies.total);
 
     this.bindDom();
     this.ui.showMenu();
@@ -234,6 +236,25 @@ class Game {
     this.positionMenuCamera(0);
   }
 
+  changeMap(id) {
+    if (!['hotel','interior'].includes(id) || id === this.world.id) return;
+    this.state = 'menu'; this.input.enabled = false; this.input.clear(); this.releaseLock();
+    this.effects.clear(); this.enemies.dispose(); this.world.dispose();
+    this.world = createWorld(this.scene, id); this.player.world = this.world;
+    this.buildEnemies(); this.ui.setMission(this.world, this.enemies.total);
+    this.returnToMenu();
+  }
+
+  checkObjective() {
+    if (this.state !== 'playing' || this.player.dead || !this.world.atExit(this.player.position)) return false;
+    this.beginVictory(); return true;
+  }
+
+  beginVictory() {
+    this.state = 'victory'; this.input.enabled = false; this.input.clear();
+    this.endCountdown = 0.9; this.player.setWeaponVisible(false);
+  }
+
   pauseGame() {
     if (this.state !== 'playing') return;
     this.state = 'paused';
@@ -254,31 +275,25 @@ class Game {
     this.requestLock();
   }
 
-  requestLock() {
+  async requestLock() {
     if (!this.pointerLockAvailable) {
+      if (this.state === 'playing') this.pauseGame();
+      this.ui.showPause('浏览器不支持鼠标锁定，请在独立浏览器中打开游戏。');
       this.ui.setLockHint(true);
       return;
     }
-    try {
-      const result = this.canvas.requestPointerLock({ unadjustedMovement: true });
-      if (result && typeof result.catch === 'function') {
-        result.catch(() => {
-          try {
-            this.canvas.requestPointerLock();
-          } catch {
-            this.ui.setLockHint(true);
-          }
-        });
-      }
-      this.ui.setLockHint(false);
-    } catch {
+    for (const options of [{ unadjustedMovement: true }, undefined]) {
       try {
-        this.canvas.requestPointerLock();
+        await this.canvas.requestPointerLock(options);
         this.ui.setLockHint(false);
+        return;
       } catch {
-        this.ui.setLockHint(true);
+        // Both the raw-input attempt and its fallback can reject asynchronously.
       }
     }
+    if (this.state === 'playing') this.pauseGame();
+    this.ui.showPause('浏览器未能锁定鼠标。点击继续重试，或在独立浏览器中打开游戏。');
+    this.ui.setLockHint(true);
   }
 
   releaseLock() {
@@ -337,10 +352,8 @@ class Game {
     else this.pushFeed('HOSTILE DOWN // INCAPACITATED', '');
     this.player.shake = Math.min(1, this.player.shake + 0.08);
     if (remaining === 0 && this.state === 'playing') {
-      this.state = 'victory';
-      this.input.enabled = false;
-      this.endCountdown = 1.35;
-      this.player.setWeaponVisible(false);
+      if (this.world.objective === 'eliminate') this.beginVictory();
+      else this.ui.toast('威胁已解除，继续前往安全出口');
     }
   }
 
@@ -369,8 +382,8 @@ class Game {
     const pan = clamp(toCam.normalize().dot(right), -1, 1);
     const dist = enemy.position.distanceTo(this.player.position);
     this.audio.gunshot(false, pan, dist);
-    // The first shot on the floor pulls everyone toward the noise.
-    this.enemies.alertAll(this.player.position, 'gunshot', 68);
+    // Guards hear the shooter, not an omniscient update about the player.
+    this.enemies.alertAll(enemy.position, 'combat', 26);
 
     const aimDir = target.clone().sub(muzzle).normalize();
     const side = new THREE.Vector3().crossVectors(aimDir, V(0, 1, 0)).normalize();
@@ -442,11 +455,13 @@ class Game {
 
   positionMenuCamera(dt) {
     this.menuTime += dt;
-    const a = 0.68 + Math.sin(this.menuTime * 0.045) * 0.22;
-    const radius = 34;
-    this.camera.position.set(Math.sin(a) * radius, 12.2 + Math.sin(this.menuTime * 0.09) * 0.5, Math.cos(a) * radius);
+    if (this.world.id === 'hotel') {
+      this.camera.position.set(1.5 + Math.sin(this.menuTime * 0.1) * 0.1, 1.8, 60.5);
+      this.camera.rotation.order = 'YXZ'; this.camera.lookAt(-2,1.25,56.5); return;
+    }
+    this.camera.position.set(3.4 + Math.sin(this.menuTime * 0.08) * 0.35, 2.2, 12.2);
     this.camera.rotation.order = 'YXZ';
-    this.camera.lookAt(0, 2.0, -7);
+    this.camera.lookAt(-1.2, 1.8, -5);
   }
 
   update(dt) {
@@ -460,10 +475,12 @@ class Game {
     if (this.state === 'playing') {
       this.runTime += dt;
       this.player.update(dt);
+      if (this.checkObjective()) return;
       if (!this.debugNoAI) this.enemies.update(dt);
       this.world.update(dt);
       this.effects.update(dt);
       this.ui.setEnemyCount(this.enemies.remaining);
+      this.ui.setExitDistance(this.world.exitDistance(this.player.position));
       return;
     }
 
@@ -563,6 +580,10 @@ class Game {
       player: this.player.getDebugState(),
       enemies: this.enemies.getDebugState(),
       pointerLocked: document.pointerLockElement === this.canvas,
+      map: this.world.id,
+      objective: this.world.objective,
+      exit: this.world.exit || null,
+      exitDistance: this.world.exitDistance(this.player.position),
     };
   }
 }

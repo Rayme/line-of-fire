@@ -54,7 +54,7 @@ Do not break these when changing art or layout:
 
 1. **No health bar.** Player condition is communicated through screen effects, movement, breathing, and heartbeat.
 2. **Headshot = instant death** for player and enemies.
-3. **Two torso hits incapacitate an enemy.** The first torso hit staggers it. The player becomes critical after two torso hits and dies on the third.
+3. **Three torso hits incapacitate an enemy.** Earlier torso hits stagger it. The player becomes critical after two torso hits and dies on the third. Both use three torso hits and one headshot as requested.
 4. **Enemies use the Mozambique drill:** body, body, head. Preserve the red aim laser and its switch toward the head on the final shot.
 5. **Player/enemy hitboxes are invisible proxies.** In `src/enemies.js`, `addHit(...)`, `getHeadSphere()`, and `getChestPoint()` must match the visible model. The head hitbox currently sits at about `y = 1.66`.
 6. **Map helper units:** in `World.addBox`, `x`/`z` are the center and `y` is the bottom, not the center. Player `stepHeight` is `0.44`.
@@ -70,7 +70,7 @@ After code changes:
 
 1. Run `npm run build` and confirm `dist/index.html`, `dist/game.js`, and `LINE_OF_FIRE.html` are produced.
 2. Open the local server and check the browser console for errors.
-3. Check: start menu, pointer lock, WASD, pause/resume, reload, one headshot kill, two torso-hit down, all stair routes, victory/death overlays.
+3. Check: start menu and map selection, pointer lock, WASD, Q/E lean and exposed headshots, pause/resume, reload, one headshot kill, three torso-hit down, all stair routes, victory/death overlays.
 4. Use `window.__LOF` for scripted checks when a browser automation tool is available:
 
 ```js

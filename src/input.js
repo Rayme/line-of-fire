@@ -1,6 +1,6 @@
 const BLOCKED_KEYS = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight',
-  'ControlLeft', 'ControlRight', 'KeyC', 'KeyR', 'KeyM', 'Escape', 'Tab',
+  'ControlLeft', 'ControlRight', 'KeyC', 'KeyQ', 'KeyE', 'KeyR', 'KeyM', 'Escape', 'Tab',
 ]);
 
 export class Input {
@@ -29,7 +29,8 @@ export class Input {
 
     document.addEventListener('mousedown', (e) => {
       if (e.button < 0 || e.button > 2) return;
-      if (this.locked && this.enabled) e.preventDefault();
+      if (!this.locked || !this.enabled) return;
+      e.preventDefault();
       this.mouse[e.button] = true;
       this.mousePressed[e.button] = true;
     });

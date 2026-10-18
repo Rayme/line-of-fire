@@ -5,6 +5,8 @@
   "description": "A minimalist first-person shooter with John Wick-inspired pistol combat.",
   "type": "commonjs",
   "scripts": {
+    "test": "node test/run.mjs",
+    "test:build": "node test/build-checks.mjs",
     "build": "node build.mjs",
     "build:dev": "node build.mjs --dev",
     "assemble": "node build.mjs --assemble",
