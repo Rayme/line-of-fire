@@ -379,7 +379,10 @@ export class Enemy {
       this.hitMeshes.push(m);
       return m;
     };
-    addHit(new THREE.BoxGeometry(0.26,0.26,0.28), 'head', 0, 1.66, -0.005);
+    const headTop = this.headTop || 0;
+    const headGeo = new THREE.BoxGeometry(0.26, 0.26 + headTop, 0.28);
+    if (headTop) headGeo.translate(0, headTop / 2, 0);
+    addHit(headGeo, 'head', 0, 1.66, -0.005);
     addHit(new THREE.BoxGeometry(0.43,0.47,0.32), 'body', 0, 1.24, 0);
     addHit(new THREE.BoxGeometry(0.32,0.24,0.28), 'body', 0, 0.96, 0);
     addHit(new THREE.BoxGeometry(0.37,0.16,0.30), 'body', 0,0.87,0,this.pelvis);

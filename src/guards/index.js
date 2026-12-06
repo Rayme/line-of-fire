@@ -10,5 +10,5 @@ export const GUARD_STYLES = { current, suit, trench, shadow };
 export function pickGuardStyle() {
   let name = globalThis.__LOF_GUARD_STYLE;
   if (!name && typeof location !== 'undefined') name = new URLSearchParams(location.search).get('guard');
-  return GUARD_STYLES[name] || GUARD_STYLES.current;
+  return GUARD_STYLES[name] || GUARD_STYLES.trench;
 }
