@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 export const HOTEL_ROUTE = [
@@ -122,9 +123,14 @@ export function buildHotel(w) {
     if(depth>width) for(const side of [-1,1]) detail(x+side*(width/2-0.09),z,0.035,depth,y+0.014,0.006,'brass');
     else for(const side of [-1,1]) detail(x,z+side*(depth/2-0.09),width,0.035,y+0.014,0.006,'brass');
   };
+  const lamps=[];
   const lamp = (x,y,z,lit=true) => {
     w.addBox({x,z,y,w:1.7,d:0.28,h:0.055,material:'light',edge:null,collide:false,bullet:false,shadow:false});
-    if (lit) { const light=new THREE.PointLight(0xf0e2cf,36,15,2); light.position.set(x,y-0.12,z); w.root.add(light); }
+    lamps.push([x,y,z]);
+    // Hang the light well below the fixture. A point light 0.47 m under the
+    // ceiling burns a pure white hot spot into it; from 1.35 m the ceiling stays
+    // bright but keeps its tone and the room reads more evenly.
+    if (lit) { const light=new THREE.PointLight(0xf0e2cf,15,15,2); light.position.set(x,y-1.0,z); w.root.add(light); }
   };
   const furnishings=(cx,z,y,side=1) => {
     const bx=cx+side*1.1;
@@ -258,8 +264,28 @@ export function buildHotel(w) {
   for(const [i,z] of [4,-4,-12,-20,-28].entries()) lamp(12,6.25,z,i%2===0);
   lamp(0,6.25,-29); lamp(-12,9.25,-33);
   for(const [i,z] of [-40,-48,-56,-62].entries()) lamp(-12,9.25,z,i%2===0);
-  w.scene.add(new THREE.HemisphereLight(0xd0dceb,0x303038,1.6));
-  w.scene.add(new THREE.AmbientLight(0xd5c9be,0.9));
+  // Every fixture gets a soft additive halo just under it, merged into one mesh,
+  // so the lamp reads as a light source instead of a white box. Fog is off for
+  // the halo: an additive quad must not fade toward the fog colour.
+  {
+    const canvas=document.createElement('canvas'); canvas.width=128; canvas.height=64;
+    const g=canvas.getContext('2d');
+    const falloff=g.createRadialGradient(64,32,0,64,32,64);
+    falloff.addColorStop(0,'rgba(255,255,255,1)');
+    falloff.addColorStop(0.22,'rgba(255,255,255,0.5)');
+    falloff.addColorStop(0.55,'rgba(255,255,255,0.13)');
+    falloff.addColorStop(1,'rgba(255,255,255,0)');
+    g.fillStyle=falloff; g.fillRect(0,0,128,64);
+    const texture=new THREE.CanvasTexture(canvas); texture.colorSpace=THREE.SRGBColorSpace;
+    const quads=lamps.map(([x,y,z])=>{ const quad=new THREE.PlaneGeometry(3.6,1.8); quad.rotateX(Math.PI/2); quad.translate(x,y-0.012,z); return quad; });
+    const halo=new THREE.Mesh(mergeGeometries(quads),new THREE.MeshBasicMaterial({
+      map:texture,color:0xffe6c8,transparent:true,opacity:0.55,blending:THREE.AdditiveBlending,
+      depthWrite:false,side:THREE.DoubleSide,toneMapped:false,fog:false }));
+    halo.name='hotel-lamp-halo'; halo.renderOrder=1; w.root.add(halo);
+  }
+  // Slightly stronger fill compensates for the lower lamp intensity.
+  w.scene.add(new THREE.HemisphereLight(0xd0dceb,0x303038,2.0));
+  w.scene.add(new THREE.AmbientLight(0xd5c9be,1.2));
   w.scene.fog=new THREE.FogExp2(0x15151d,0.012);
   w.scene.background=new THREE.Color(0x15151d);
   w.addSign('HOTEL','09 / GUEST CORRIDORS',v(0,2.5,10.23),[5,1.2]);
