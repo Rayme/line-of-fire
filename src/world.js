@@ -17,6 +17,55 @@ function circleTouchesBox(x, z, radius, c) {
 }
 
 /**
+ * Bake a list of static meshes (world matrix applied) into one indexed geometry.
+ * Attributes missing from a part (for example vertex colours on a plain box that
+ * shares a material with painted ones) are filled with neutral values.
+ */
+function mergeBaked(meshes) {
+  const parts = meshes.map(mesh => mesh.geometry.clone().applyMatrix4(mesh.matrixWorld));
+  const names = new Set();
+  let vertexCount = 0;
+  let indexCount = 0;
+  for (const part of parts) {
+    for (const name in part.attributes) names.add(name);
+    vertexCount += part.attributes.position.count;
+    indexCount += part.index ? part.index.count : part.attributes.position.count;
+  }
+  const merged = new THREE.BufferGeometry();
+  for (const name of names) {
+    const size = parts[0].attributes[name].itemSize;
+    const array = new Float32Array(vertexCount * size);
+    let offset = 0;
+    for (const part of parts) {
+      const count = part.attributes.position.count;
+      const attribute = part.attributes[name];
+      if (attribute) array.set(attribute.array, offset);
+      else if (name === 'color') array.fill(1, offset, offset + count * size);
+      offset += count * size;
+    }
+    merged.setAttribute(name, new THREE.BufferAttribute(array, size));
+  }
+  const indices = vertexCount > 65535 ? new Uint32Array(indexCount) : new Uint16Array(indexCount);
+  let vertexOffset = 0;
+  let indexOffset = 0;
+  for (const part of parts) {
+    const count = part.attributes.position.count;
+    if (part.index) {
+      const source = part.index.array;
+      for (let i = 0; i < source.length; i++) indices[indexOffset + i] = source[i] + vertexOffset;
+      indexOffset += source.length;
+    } else {
+      for (let i = 0; i < count; i++) indices[indexOffset + i] = vertexOffset + i;
+      indexOffset += count;
+    }
+    vertexOffset += count;
+    part.dispose();
+  }
+  merged.setIndex(new THREE.BufferAttribute(indices, 1));
+  return merged;
+}
+
+/**
  * Hotel escape route and interior training map share collision and ray queries.
  * Both retain traversable 0/3/6 m levels. All collision is authoritative AABB,
  * while railings are visual + movement-only so bullets can pass through them.
@@ -43,8 +92,17 @@ export class World {
     this.spawnYaw = 0;
     this.time = 0;
 
+    // Boxes built during map construction are collected and merged by material
+    // once the map is complete; boxes added later stay individual meshes.
+    this.collecting = true;
+    this.staticMeshes = [];
+    this.staticLines = [];
+    this.contactBoxes = [];
     if (mapId === 'hotel') buildHotel(this);
     else this.build();
+    this.collecting = false;
+    this.buildContactShadows();
+    this.batchStatic();
     this.sceneObjects = scene.children.filter(object => !previousObjects.has(object));
     this.root.name = mapId;
     this.scene.updateMatrixWorld(true);
@@ -54,11 +112,14 @@ export class World {
   }
 
   createMaterials() {
+    // Lit faces sit a hair behind their own edge lines. The lines are coplanar
+    // with the faces, so without this bias they z-fight and flicker at distance.
+    const offset = { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 };
     const std = (color, roughness = 0.82, metalness = 0.08) =>
-      new THREE.MeshStandardMaterial({ color, roughness, metalness, flatShading: true });
+      new THREE.MeshStandardMaterial({ color, roughness, metalness, flatShading: true, ...offset });
 
     return {
-      floor: new THREE.MeshStandardMaterial({ color: 0x19212b, roughness: 0.93, metalness: 0.1 }),
+      floor: new THREE.MeshStandardMaterial({ color: 0x19212b, roughness: 0.93, metalness: 0.1, ...offset }),
       concrete: std(0x303944, 0.88, 0.06),
       concreteLight: std(0x3b4652, 0.8, 0.08),
       dark: std(0x0b0f14, 0.85, 0.12),
@@ -130,6 +191,8 @@ export class World {
     shadow = true,
     name = '',
     rotationY = 0,
+    contact = 0,
+    reach = 0,
   }) {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this.materials[material] || this.materials.concrete);
     mesh.position.set(x, y + h / 2, z);
@@ -139,12 +202,19 @@ export class World {
     mesh.name = name || 'box';
     this.root.add(mesh);
 
+    // Grounded boxes get a soft footprint shadow once the map is complete.
+    if (this.collecting && contact > 0 && !rotationY) {
+      this.contactBoxes.push({ x, z, y, w, d, strength: contact, reach: reach || 0.24 + 0.14 * Math.min(1, Math.min(w, d) / 1.2) });
+    }
+
     if (edge) {
       const lineGeo = new THREE.EdgesGeometry(mesh.geometry, 25);
       const lines = new THREE.LineSegments(lineGeo, this.materials[edge]);
       lines.renderOrder = 2;
       mesh.add(lines);
+      if (this.collecting) this.staticLines.push(lines);
     }
+    if (this.collecting) this.staticMeshes.push(mesh);
 
     if (collide) {
       // Rotated cover is only used for decoration/small crates; AABB is fine here.
@@ -163,7 +233,181 @@ export class World {
     mesh.position.set(x, y, z);
     mesh.renderOrder = 3;
     this.root.add(mesh);
+    if (this.collecting) this.staticMeshes.push(mesh);
     return mesh;
+  }
+
+  /**
+   * Contact shadows. The hotel has no shadow-casting light, so furniture and
+   * walls look like they float. Every grounded box gets a nine-slice footprint
+   * quad: a soft dark falloff that starts at the box face and reaches zero
+   * `reach` metres away. All of them live in one mesh (one draw call). Sides
+   * that hang over a floor edge are dropped, so nothing floats in mid-air.
+   */
+  buildContactShadows() {
+    const boxes = this.contactBoxes;
+    this.contactBoxes = [];
+    if (!boxes.length) return;
+    const positions = [];
+    const uvs = [];
+    const colors = [];
+    const indices = [];
+    const quad = (x0, z0, x1, z1, y, strength, a, b, c, d) => {
+      const base = positions.length / 3;
+      positions.push(x0, y, z0, x0, y, z1, x1, y, z1, x1, y, z0);
+      uvs.push(...a, ...b, ...c, ...d);
+      for (let i = 0; i < 4; i++) colors.push(0, 0, 0, strength);
+      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+    // Lifted just above the carpets and rugs so it darkens them too.
+    const lift = 0.026;
+    const i0 = 1 / 3;
+    const i1 = 2 / 3;
+    const floorAt = (x, z, y) => this.colliders.some(c =>
+      Math.abs(c.maxY - y) < 0.06 && x >= c.minX && x <= c.maxX && z >= c.minZ && z <= c.maxZ);
+    for (const box of boxes) {
+      const x0 = box.x - box.w / 2;
+      const x1 = box.x + box.w / 2;
+      const z0 = box.z - box.d / 2;
+      const z1 = box.z + box.d / 2;
+      const m = box.reach;
+      const h = m / 2;
+      const y = box.y + lift;
+      const s = box.strength;
+      const sidesX = floorAt(x1 + h, box.z, box.y) && floorAt(x0 - h, box.z, box.y);
+      const sidesZ = floorAt(box.x, z1 + h, box.y) && floorAt(box.x, z0 - h, box.y);
+      if (sidesX) {
+        quad(x1, z0, x1 + m, z1, y, s, [i1, i0], [i1, i1], [1, i1], [1, i0]);
+        quad(x0 - m, z0, x0, z1, y, s, [0, i0], [0, i1], [i1, i1], [i1, i0]);
+      }
+      if (sidesZ) {
+        quad(x0, z1, x1, z1 + m, y, s, [i0, i1], [i0, 1], [i1, 1], [i1, i1]);
+        quad(x0, z0 - m, x1, z0, y, s, [i0, 0], [i0, i1], [i1, i1], [i1, 0]);
+      }
+      if (sidesX && sidesZ && floorAt(x1 + h, z1 + h, box.y) && floorAt(x0 - h, z1 + h, box.y)
+        && floorAt(x1 + h, z0 - h, box.y) && floorAt(x0 - h, z0 - h, box.y)) {
+        quad(x1, z1, x1 + m, z1 + m, y, s, [i1, i1], [i1, 1], [1, 1], [1, i1]);
+        quad(x0 - m, z1, x0, z1 + m, y, s, [0, i1], [0, 1], [i1, 1], [i1, i1]);
+        quad(x1, z0 - m, x1 + m, z0, y, s, [i1, 0], [i1, i1], [1, i1], [1, 0]);
+        quad(x0 - m, z0 - m, x0, z0, y, s, [0, 0], [0, i1], [i1, i1], [i1, 0]);
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
+    geometry.setIndex(indices);
+    const material = new THREE.MeshBasicMaterial({
+      color: 0x000000,
+      alphaMap: this.makeContactTexture(),
+      transparent: true,
+      opacity: 0.64,
+      depthWrite: false,
+      vertexColors: true,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -2,
+    });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = 'contact-shadows';
+    mesh.renderOrder = 0.5;
+    this.root.add(mesh);
+  }
+
+  /** Nine-slice falloff texture: (1 - t)^2 outside the inner square, zero inside it. */
+  makeContactTexture() {
+    const size = 96;
+    const cell = size / 3;
+    const far = 1000;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, size, size);
+    const paint = (cx, cy, r0, x, y, w, h) => {
+      const gradient = ctx.createRadialGradient(cx, cy, r0, cx, cy, r0 + cell);
+      for (const t of [0, 0.2, 0.4, 0.6, 0.8, 1]) {
+        const value = Math.round(255 * (1 - t) ** 2);
+        gradient.addColorStop(t, `rgb(${value},${value},${value})`);
+      }
+      ctx.fillStyle = gradient;
+      ctx.fillRect(x, y, w, h);
+    };
+    // Corners are true radial falloffs; edges are the same profile swept along
+    // the side (a far-away centre makes the radial gradient linear).
+    for (const [cx, cy, x, y] of [[cell, cell, 0, 0], [2 * cell, cell, 2 * cell, 0], [cell, 2 * cell, 0, 2 * cell], [2 * cell, 2 * cell, 2 * cell, 2 * cell]]) {
+      paint(cx, cy, 0, x, y, cell, cell);
+    }
+    paint(1.5 * cell, cell + far, far, cell, 0, cell, cell);
+    paint(1.5 * cell, 2 * cell - far, far, cell, 2 * cell, cell, cell);
+    paint(cell + far, 1.5 * cell, far, 0, cell, cell, cell);
+    paint(2 * cell - far, 1.5 * cell, far, 2 * cell, cell, cell, cell);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.generateMipmaps = false;
+    texture.minFilter = THREE.LinearFilter;
+    return texture;
+  }
+
+  /**
+   * Merge everything collected during construction: one mesh per material (and
+   * shadow flag) plus one LineSegments per edge material. The original box
+   * meshes stay in the graph with `visible = false`, so bullets still raycast
+   * the exact box that was hit and decals still clip to that box's own faces;
+   * they are never drawn. `Raycaster` ignores `visible`, and matrix updates
+   * ignore it too, so their world matrices stay current.
+   */
+  batchStatic() {
+    const meshes = this.staticMeshes;
+    const lines = this.staticLines;
+    this.staticMeshes = [];
+    this.staticLines = [];
+
+    const meshGroups = new Map();
+    for (const mesh of meshes) {
+      mesh.updateWorldMatrix(true, false);
+      const key = `${mesh.material.uuid}|${mesh.castShadow ? 1 : 0}${mesh.receiveShadow ? 1 : 0}|${mesh.renderOrder}`;
+      if (!meshGroups.has(key)) meshGroups.set(key, []);
+      meshGroups.get(key).push(mesh);
+    }
+    for (const group of meshGroups.values()) {
+      const first = group[0];
+      const batch = new THREE.Mesh(mergeBaked(group), first.material);
+      batch.name = `static-${first.name}`;
+      batch.castShadow = first.castShadow;
+      batch.receiveShadow = first.receiveShadow;
+      batch.renderOrder = first.renderOrder;
+      this.root.add(batch);
+    }
+
+    const lineGroups = new Map();
+    for (const line of lines) {
+      line.updateWorldMatrix(true, false);
+      if (!lineGroups.has(line.material)) lineGroups.set(line.material, []);
+      lineGroups.get(line.material).push(line);
+    }
+    const point = new THREE.Vector3();
+    for (const [material, group] of lineGroups) {
+      const total = group.reduce((sum, line) => sum + line.geometry.attributes.position.count, 0);
+      const array = new Float32Array(total * 3);
+      let offset = 0;
+      for (const line of group) {
+        const position = line.geometry.attributes.position;
+        for (let i = 0; i < position.count; i++) {
+          point.fromBufferAttribute(position, i).applyMatrix4(line.matrixWorld).toArray(array, offset + i * 3);
+        }
+        offset += position.count * 3;
+        line.removeFromParent();
+        line.geometry.dispose();
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(array, 3));
+      const batch = new THREE.LineSegments(geometry, material);
+      batch.name = 'static-edges';
+      batch.renderOrder = 2;
+      this.root.add(batch);
+    }
+
+    for (const mesh of meshes) mesh.visible = false;
   }
 
   addRailing(x, z, w, d, baseY, { height = 1.0, axis = 'x', gapEvery = 2.2 } = {}) {
@@ -181,6 +425,7 @@ export class World {
       bar.castShadow = false;
       bar.receiveShadow = false;
       this.root.add(bar);
+      if (this.collecting) this.staticMeshes.push(bar);
     }
 
     const count = Math.max(2, Math.round(length / gapEvery));
@@ -191,6 +436,7 @@ export class World {
       const post = new THREE.Mesh(new THREE.BoxGeometry(0.065, height, 0.065), this.materials.rail);
       post.position.set(px, baseY + height / 2, pz);
       this.root.add(post);
+      if (this.collecting) this.staticMeshes.push(post);
     }
 
     // Movement-only collider. Bullets thread the bars.
@@ -310,11 +556,11 @@ export class World {
   build() {
     const wallHeight = 9.4;
     const wall = (name, x, z, w, d, y = 0, h = wallHeight - y) =>
-      this.addBox({ x, z, w, d, y, h, material: 'concrete', edge: 'edgeCool', name });
+      this.addBox({ x, z, w, d, y, h, material: 'concrete', edge: 'edgeCool', name, contact: y === 0 || y === 3 ? 0.6 : 0, reach: 0.26 });
     const cover = (name, x, z, w, d, y = 0, h = 1.18) =>
-      this.addBox({ x, z, w, d, y, h, material: 'concreteLight', edge: 'edgeBright', name });
+      this.addBox({ x, z, w, d, y, h, material: 'concreteLight', edge: 'edgeBright', name, contact: 1 });
     const crate = (x, z, y = 0, h = 1.6) =>
-      this.addBox({ x, z, y, w: 1.5, d: 1.5, h, material: 'crateWarm', edge: 'edgeBright', name: 'crate' });
+      this.addBox({ x, z, y, w: 1.5, d: 1.5, h, material: 'crateWarm', edge: 'edgeBright', name: 'crate', contact: 1 });
 
     // A real ceiling and full-height partitions, not distance fog, limit vision.
     this.addBox({ x: 0, z: 0, y: -0.5, w: 40, d: 48, h: 0.5, material: 'floor', edge: null, name: 'floor' });
@@ -614,6 +860,7 @@ export class World {
       });
       this.scene.remove(object);
     }
+    for(const material of Object.values(this.materials)) materials.add(material);
     for(const material of materials) { for(const value of Object.values(material)) if(value?.isTexture) textures.add(value); material.dispose(); }
     for(const texture of textures) texture.dispose();
     for(const geometry of geometries) geometry.dispose();
