@@ -3,10 +3,48 @@ import { findCover, clearPosition, clearRoute } from './tactics.js';
 import { solveArm, chestGeometry } from './character-rig.js';
 import { enemyPeekOffset, sweepFraction } from './peek.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildSidearm } from './weapon-model.js';
 import { fitWeapon, sidearmVolumes } from './weapon-collision.js';
+import { Ribbon, ribbonMaterial, softDotTexture } from './effects.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const laserOrigin = new THREE.Vector3();
+const laserTarget = new THREE.Vector3();
+const laserDelta = new THREE.Vector3();
+
+// Rim light. Dark suits vanish into the fog at range, so every guard material
+// adds a pale fresnel term as emissive light: faces seen edge-on lift off the
+// background while faces turned to the camera stay dark. It is one extra
+// shader variant for the whole game, shared by all guards.
+const RIM_COLOR = { value: new THREE.Color(0xa9bfd6) };
+const RIM_POWER = { value: 2.4 };
+function addRimLight(material, strength) {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uRimColor = RIM_COLOR;
+    shader.uniforms.uRimPower = RIM_POWER;
+    shader.uniforms.uRimStrength = { value: strength };
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uRimColor;\nuniform float uRimPower;\nuniform float uRimStrength;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        float rimFacing = saturate(dot(normalize(vViewPosition), normal));
+        totalEmissiveRadiance += uRimColor * (pow(1.0 - rimFacing, uRimPower) * uRimStrength);`);
+  };
+  material.customProgramCacheKey = () => 'guard-rim';
+  return material;
+}
+
+// Merge box-like parts into one non-indexed geometry: fewer draw calls for
+// small accessories that never move relative to each other.
+function mergeParts(parts) {
+  const merged = mergeGeometries(parts.map(([geometry, x, y, z]) => {
+    const part = geometry.index ? geometry.toNonIndexed() : geometry;
+    part.translate(x, y, z);
+    return part;
+  }));
+  for (const [geometry] of parts) geometry.dispose();
+  return merged;
+}
 
 function angleDelta(from, to) {
   let d = to - from;
@@ -21,6 +59,160 @@ function dampAngle(current, target, lambda, dt) {
 
 function yawToFace(dx, dz) {
   return Math.atan2(-dx, -dz);
+}
+
+// One soft blob texture for every guard's contact shadow.
+let blobTexture = null;
+function getBlobTexture() {
+  if (blobTexture) return blobTexture;
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 31);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.55, 'rgba(255,255,255,0.8)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 64, 64);
+  blobTexture = new THREE.CanvasTexture(canvas);
+  blobTexture.colorSpace = THREE.SRGBColorSpace;
+  return blobTexture;
+}
+
+const SHADOW_SIZE = 1.1;
+const SHADOW_OPACITY = 0.72;
+
+// One star-shaped flash texture shared by every muzzle flash and headshot burst.
+let starTexture = null;
+function getStarTexture() {
+  if (starTexture) return starTexture;
+  const size = 96;
+  const spikes = 6;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = (x + 0.5) / size * 2 - 1;
+      const v = (y + 0.5) / size * 2 - 1;
+      const r = Math.hypot(u, v);
+      const angle = Math.atan2(v, u);
+      const core = Math.exp(-((r / 0.27) ** 2));
+      const halo = 0.26 * Math.exp(-((r / 0.56) ** 2));
+      let flare = 0;
+      for (let k = 0; k < spikes; k++) {
+        let across = Math.abs(angle - (k * Math.PI * 2 / spikes + 0.3));
+        if (across > Math.PI) across = Math.PI * 2 - across;
+        const reach = k % 2 ? 0.6 : 0.97;
+        const off = Math.sin(across) * r;
+        flare += Math.exp(-((off / 0.05) ** 2)) * Math.pow(Math.max(0, 1 - r / reach), 1.5);
+      }
+      const value = Math.min(1, core + halo + flare * 0.85) * Math.max(0, Math.min(1, (1 - r) / 0.1));
+      const heat = Math.min(1, core * 1.25 + flare * 0.45);
+      const i = (y * size + x) * 4;
+      data[i] = 255;
+      data[i + 1] = Math.round(255 * (0.52 + 0.45 * heat));
+      data[i + 2] = Math.round(255 * (0.2 + 0.72 * heat));
+      data[i + 3] = Math.round(255 * value);
+    }
+  }
+  starTexture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  starTexture.colorSpace = THREE.SRGBColorSpace;
+  starTexture.magFilter = THREE.LinearFilter;
+  starTexture.minFilter = THREE.LinearMipmapLinearFilter;
+  starTexture.generateMipmaps = true;
+  starTexture.needsUpdate = true;
+  return starTexture;
+}
+
+const BURST_LIFE = 0.15;
+const BURST_DROPS = 8;
+
+// Headshot feedback: a short red burst where the head was. Sprites only, pooled
+// and shared by every guard; the head itself still disappears.
+class HeadBurstPool {
+  constructor(scene) {
+    this.scene = scene;
+    this.group = new THREE.Group();
+    this.group.name = 'headshot-bursts';
+    this.slots = [];
+    this.next = 0;
+    for (let i = 0; i < 4; i++) {
+      const core = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: getStarTexture(), color: 0xff3048, transparent: true, opacity: 0,
+        blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+      }));
+      const dropMaterial = new THREE.SpriteMaterial({
+        map: softDotTexture(), color: 0xff243d, transparent: true, opacity: 0,
+        blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+      });
+      const group = new THREE.Group();
+      group.visible = false;
+      group.add(core);
+      const drops = [];
+      for (let k = 0; k < BURST_DROPS; k++) {
+        const drop = new THREE.Sprite(dropMaterial);
+        group.add(drop);
+        drops.push({ sprite: drop, velocity: new THREE.Vector3() });
+      }
+      this.group.add(group);
+      this.slots.push({ group, core, drops, dropMaterial, active: false, age: 0 });
+    }
+    this.scene.add(this.group);
+  }
+
+  spawn(position) {
+    const slot = this.slots[this.next];
+    this.next = (this.next + 1) % this.slots.length;
+    slot.active = true;
+    slot.age = 0;
+    slot.group.visible = true;
+    slot.core.position.copy(position);
+    slot.core.material.rotation = Math.random() * Math.PI;
+    for (const drop of slot.drops) {
+      drop.sprite.position.copy(position);
+      drop.velocity.set(Math.random() - 0.5, Math.random() * 0.9 - 0.2, Math.random() - 0.5)
+        .normalize().multiplyScalar(1.4 + Math.random() * 2.2);
+    }
+    this.update(0);
+  }
+
+  update(dt) {
+    for (const slot of this.slots) {
+      if (!slot.active) continue;
+      slot.age += dt;
+      const t = slot.age / BURST_LIFE;
+      if (t >= 1) {
+        slot.active = false;
+        slot.group.visible = false;
+        continue;
+      }
+      const fade = 1 - t;
+      slot.core.scale.setScalar(0.16 + 0.4 * Math.sqrt(t));
+      slot.core.material.opacity = fade;
+      slot.dropMaterial.opacity = fade;
+      for (const drop of slot.drops) {
+        drop.velocity.y -= 7 * dt;
+        drop.sprite.position.addScaledVector(drop.velocity, dt);
+        drop.sprite.scale.setScalar(0.06 * (1 - 0.5 * t));
+      }
+    }
+  }
+
+  clear() {
+    for (const slot of this.slots) {
+      slot.active = false;
+      slot.group.visible = false;
+    }
+  }
+
+  dispose() {
+    this.scene.remove(this.group);
+    for (const slot of this.slots) {
+      slot.core.material.dispose();
+      slot.dropMaterial.dispose();
+    }
+    this.slots = [];
+  }
 }
 
 const invisibleHitMaterial = new THREE.MeshBasicMaterial({
@@ -164,6 +356,7 @@ export class Enemy {
 
     this.hitMeshes = [];
     this.materials = {};
+    this.buildShadow();
     this.buildModel();
     this.buildLaser();
     this.root.updateMatrixWorld(true);
@@ -171,10 +364,10 @@ export class Enemy {
 
   buildModel() {
     const variant=(parseInt(this.id.replace(/\D/g,''),10)||0)%3;
-    const suit = new THREE.MeshStandardMaterial({ color: [0x202936,0x272a31,0x253039][variant], roughness: 0.92, metalness: 0.02, flatShading: true });
-    const suitLight = new THREE.MeshStandardMaterial({ color: [0x374555,0x41434a,0x3b4a50][variant], roughness: 0.84, metalness: 0.04, flatShading: true });
-    const skin = new THREE.MeshStandardMaterial({ color: [0xbfb09c,0xc9b9a6,0xa89887][variant], roughness: 0.86, metalness: 0.0, flatShading: true });
-    const glove = new THREE.MeshStandardMaterial({ color: 0x0c0f13, roughness: 0.9, metalness: 0.02 });
+    const suit = addRimLight(new THREE.MeshStandardMaterial({ color: [0x202936,0x272a31,0x253039][variant], roughness: 0.92, metalness: 0.02, flatShading: true }), 0.3);
+    const suitLight = addRimLight(new THREE.MeshStandardMaterial({ color: [0x374555,0x41434a,0x3b4a50][variant], roughness: 0.84, metalness: 0.04, flatShading: true }), 0.3);
+    const skin = addRimLight(new THREE.MeshStandardMaterial({ color: [0xbfb09c,0xc9b9a6,0xa89887][variant], roughness: 0.86, metalness: 0.0, flatShading: true }), 0.16);
+    const glove = addRimLight(new THREE.MeshStandardMaterial({ color: 0x0c0f13, roughness: 0.9, metalness: 0.02 }), 0.22);
     const shirt = new THREE.MeshStandardMaterial({color:0xbec1bb,roughness:0.95});
     const trim = new THREE.MeshStandardMaterial({color:0x707985,roughness:0.45,metalness:0.65});
     const red = new THREE.MeshBasicMaterial({ color: 0xff3048, toneMapped: false });
@@ -248,14 +441,19 @@ export class Enemy {
       return {side,shoulder,elbow,wrist,upper,fore,hand,upperLength:.32,foreLength:.30};
     });
 
-    // Bald, featureless cube with sunglasses; accessories follow the head on lean/death.
-    this.headVisual = addMesh(new THREE.BoxGeometry(0.25,0.25,0.25), skin, 0, 1.66, -0.005, edgeDim);
+    // Bald bevelled skull with wraparound shades and a thin lit visor line, so
+    // the head reads as a head at range; accessories follow it on lean/death.
+    // The skull's centre stays on the head hitbox.
+    this.headVisual = addMesh(bevel(0.25,0.25,0.26,0.042), skin, 0, 1.66, -0.005, edgeDim);
+    const shades = [];
     for(const side of [-1,1]) {
-      addMesh(bevel(0.096,0.051,0.016,0.004),glove,side*0.055,0.025,-0.132,null,this.headVisual);
-      detail(0.009,0.013,0.15,side*0.128,0.035,-0.055,glove,this.headVisual);
+      shades.push([bevel(0.096,0.051,0.016,0.004),side*0.055,0.025,-0.132]);
+      shades.push([new THREE.BoxGeometry(0.009,0.013,0.15),side*0.128,0.035,-0.055]);
     }
-    detail(0.019,0.012,0.016,0,0.034,-0.132,glove,this.headVisual);
-    detail(0.023,0.046,0.03,-0.137,-0.005,0.008,glove,this.headVisual);
+    shades.push([new THREE.BoxGeometry(0.019,0.012,0.016),0,0.034,-0.132]);
+    shades.push([new THREE.BoxGeometry(0.023,0.046,0.03),-0.137,-0.005,0.008]);
+    addMesh(mergeParts(shades), glove, 0, 0, 0, null, this.headVisual);
+    detail(0.196,0.009,0.005,0,0.025,-0.1415,red,this.headVisual);
     addMesh(new THREE.CylinderGeometry(0.075, 0.09, 0.13, 6), skin, 0, 1.53, 0, edgeDim);
     lapel(-1,shirt,-0.038,1.43,-0.154).scale.set(0.55,0.35,1);
     lapel(1,shirt,0.038,1.43,-0.154).scale.set(0.55,0.35,1);
@@ -269,23 +467,11 @@ export class Enemy {
     this.upperBody.add(gun);
     this.gun = gun;
 
-    // muzzle flash
-    const flashCanvas = document.createElement('canvas');
-    flashCanvas.width = 64;
-    flashCanvas.height = 64;
-    const fctx = flashCanvas.getContext('2d');
-    const grad = fctx.createRadialGradient(32, 32, 1, 32, 32, 31);
-    grad.addColorStop(0, 'rgba(255,255,230,1)');
-    grad.addColorStop(0.2, 'rgba(255,220,150,0.9)');
-    grad.addColorStop(0.55, 'rgba(255,120,50,0.35)');
-    grad.addColorStop(1, 'rgba(255,70,20,0)');
-    fctx.fillStyle = grad;
-    fctx.fillRect(0, 0, 64, 64);
-    const flashTex = new THREE.CanvasTexture(flashCanvas);
-    flashTex.colorSpace = THREE.SRGBColorSpace;
+    // muzzle flash: a star with a short horizontal flare, both unlit and
+    // additive, on the guard's existing point light (intensity only)
     const flashMat = new THREE.SpriteMaterial({
-      map: flashTex,
-      color: 0xffd7a0,
+      map: getStarTexture(),
+      color: 0xffe2b8,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
@@ -294,8 +480,21 @@ export class Enemy {
     });
     this.muzzleFlash = new THREE.Sprite(flashMat);
     this.muzzleFlash.position.copy(gun.userData.muzzle);
-    this.muzzleFlash.scale.setScalar(0.28);
+    this.muzzleFlash.scale.setScalar(0.3);
     gun.add(this.muzzleFlash);
+    this.muzzleFlare = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: softDotTexture(),
+      color: 0xffc98a,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    }));
+    this.muzzleFlare.position.copy(gun.userData.muzzle);
+    this.muzzleFlare.scale.set(0.6, 0.075, 1);
+    gun.add(this.muzzleFlare);
+    this.flashShown = false;
     this.muzzleLight = new THREE.PointLight(0xffc47d, 0, 6, 2);
     this.muzzleLight.position.copy(gun.userData.muzzle);
     gun.add(this.muzzleLight);
@@ -332,21 +531,37 @@ export class Enemy {
     this.updateArms();
   }
 
-  buildLaser() {
-    const geo = new THREE.BufferGeometry().setFromPoints([V(0, 0, 0), V(0, 0, -1)]);
-    const mat = new THREE.LineBasicMaterial({
-      color: 0xff2b43,
+  // Unlit contact shadow: a soft dark quad on the floor that travels with the
+  // guard. It adds no light and costs one draw call.
+  buildShadow() {
+    const geometry = new THREE.PlaneGeometry(1, 1);
+    geometry.rotateX(-Math.PI / 2);
+    const material = new THREE.MeshBasicMaterial({
+      map: getBlobTexture(),
+      color: 0x000000,
       transparent: true,
-      opacity: 0,
+      opacity: SHADOW_OPACITY,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
-    this.laser = new THREE.Line(geo, mat);
-    this.laser.frustumCulled = false;
+    this.shadow = new THREE.Mesh(geometry, material);
+    this.shadow.name = 'enemy-shadow';
+    this.shadow.position.y = 0.02;
+    this.shadow.renderOrder = 1;
+    this.shadow.scale.set(SHADOW_SIZE, 1, SHADOW_SIZE);
+    this.root.add(this.shadow);
+  }
+
+  buildLaser() {
+    // Same colour, peak alpha and timing as the old 1 px line; only the shape
+    // changes, into a camera-facing ribbon that stays visible at range.
+    this.laserMat = ribbonMaterial(0xff2b43, 0);
+    this.laserRibbon = new Ribbon({ material: this.laserMat, minPixels: 1.7, width: 0.009, core: 0.5 });
+    this.laser = this.laserRibbon.mesh;
     this.laser.renderOrder = 5;
     this.scene.add(this.laser);
-    this.laserMat = mat;
-    this.laserGeo = geo;
   }
 
   get hitMeshesActive() {
@@ -491,14 +706,24 @@ export class Enemy {
 
   updateMuzzleFlash() {
     if (this.flashTimer > 0) {
-      const t = this.flashTimer / 0.06;
-      this.muzzleFlash.material.opacity = Math.min(1, t);
+      const t = Math.min(1, this.flashTimer / 0.06);
+      if (!this.flashShown) {
+        this.flashShown = true;
+        this.muzzleFlash.material.rotation = Math.random() * Math.PI;
+        this.muzzleFlare.scale.x = 0.55 + Math.random() * 0.2;
+      }
+      this.muzzleFlash.material.opacity = t;
       this.muzzleFlash.visible = true;
+      this.muzzleFlare.material.opacity = 0.8 * t;
+      this.muzzleFlare.visible = true;
       this.muzzleLight.intensity = 10 * t;
-      this.muzzleFlash.scale.setScalar(0.22 + Math.random() * 0.12);
+      this.muzzleFlash.scale.setScalar(0.36 + Math.random() * 0.14);
     } else {
+      this.flashShown = false;
       this.muzzleFlash.material.opacity = 0;
       this.muzzleFlash.visible = false;
+      this.muzzleFlare.material.opacity = 0;
+      this.muzzleFlare.visible = false;
       this.muzzleLight.intensity = 0;
     }
   }
@@ -506,6 +731,7 @@ export class Enemy {
   updateNeutralized(dt) {
     this.laserMat.opacity = 0;
     this.muzzleFlash.visible = false;
+    this.muzzleFlare.visible = false;
     this.muzzleLight.intensity = 0;
     this.fallT = Math.min(1, this.fallT + dt * (this.dead ? 2.7 : 1.6));
     const ease = 1 - Math.pow(1 - this.fallT, 3);
@@ -513,6 +739,11 @@ export class Enemy {
     this.visual.rotation.z = this.fallDirection * 0.08 * ease;
     this.visual.position.y = -0.06 * ease;
     this.visual.position.z = 0.24 * ease * this.fallDirection;
+    // The contact shadow stretches under the fallen body and thins out.
+    const size = SHADOW_SIZE * (1 - 0.2 * this.crouchT);
+    this.shadow.scale.set(size * (1 + 0.25 * ease), 1, size * (1 + 1.5 * ease));
+    this.shadow.position.z = 0.78 * ease * this.fallDirection;
+    this.shadow.material.opacity = SHADOW_OPACITY * (1 - 0.45 * ease);
     this.root.updateMatrixWorld(true);
   }
 
@@ -545,6 +776,8 @@ export class Enemy {
     this.coatTail.scale.y = 1 - this.crouchT * 0.75;
     this.coatTail.position.y = 0.85 + this.crouchT * 0.16;
     this.chestHitbox.scale.y = 1 - this.crouchT * 0.1;
+    const shadowSize = SHADOW_SIZE * (1 - 0.2 * this.crouchT);
+    this.shadow.scale.set(shadowSize, 1, shadowSize);
     const raised = this.alerted && !this.player.dead && !this.coverBlocksFire() &&
       (this.state === 'aim' || this.state === 'burst') ? 1 : 0;
     this.weaponRaise += (raised - this.weaponRaise) * (1 - Math.exp(-16 * dt));
@@ -885,26 +1118,19 @@ export class Enemy {
       return;
     }
     this.laser.visible = true;
-    const origin = this.getMuzzleWorld();
-    const target = aimPoint.clone();
-    const delta = new THREE.Vector3().subVectors(target, origin);
+    const origin = this.getMuzzleWorld(laserOrigin);
+    const target = laserTarget.copy(aimPoint);
+    const delta = laserDelta.subVectors(target, origin);
     const dist = delta.length();
-    const hit = this.world.raycastWorld(origin, delta.clone().normalize(), dist);
+    const hit = this.world.raycastWorld(origin, delta.normalize(), dist);
     if (hit) target.copy(hit.point);
-    const arr = this.laserGeo.attributes.position.array;
-    arr[0] = origin.x;
-    arr[1] = origin.y;
-    arr[2] = origin.z;
-    arr[3] = target.x;
-    arr[4] = target.y;
-    arr[5] = target.z;
-    this.laserGeo.attributes.position.needsUpdate = true;
+    this.laserRibbon.setEnds(origin.x, origin.y, origin.z, target.x, target.y, target.z);
     this.laserMat.opacity += (strength * 0.27 - this.laserMat.opacity) * 0.24;
   }
 
-  getMuzzleWorld() {
+  getMuzzleWorld(target = new THREE.Vector3()) {
     this.root.updateMatrixWorld(true);
-    return this.gun.localToWorld(this.gun.userData.muzzle.clone());
+    return this.gun.localToWorld(target.copy(this.gun.userData.muzzle));
   }
 
   fireCurrentShot() {
@@ -987,6 +1213,7 @@ export class Enemy {
     this.laser.visible = false;
     this.laserMat.opacity = 0;
     this.muzzleFlash.visible = false;
+    this.muzzleFlare.visible = false;
     this.muzzleLight.intensity = 0;
     this.fallT = 0;
     if (direction) {
@@ -997,6 +1224,7 @@ export class Enemy {
       this.fallDirection = Math.random() < 0.5 ? -1 : 1;
     }
     if (cause === 'head') {
+      if (this.manager) this.manager.spawnHeadBurst(this.getHeadSphere().center);
       this.headVisual.visible = false;
       this.headHitbox.visible = false;
       this.visual.position.y = 0.02;
@@ -1042,7 +1270,7 @@ export class Enemy {
   dispose() {
     this.scene.remove(this.root);
     this.scene.remove(this.laser);
-    this.laserGeo.dispose();
+    this.laserRibbon.dispose();
     this.laserMat.dispose();
     this.root.traverse((obj) => {
       if (obj.geometry) obj.geometry.dispose();
@@ -1072,7 +1300,13 @@ export class EnemyManager {
     this.neutralizedCount = 0;
     this.globalAlerted = false;
     this.grace = 2.2;
+    this.bursts = null;
     this.build();
+  }
+
+  spawnHeadBurst(position) {
+    if (!this.bursts) this.bursts = new HeadBurstPool(this.scene);
+    this.bursts.spawn(position);
   }
 
   build() {
@@ -1093,16 +1327,19 @@ export class EnemyManager {
     this.neutralizedCount = 0;
     this.globalAlerted = false;
     this.grace = 2.2;
+    if (this.bursts) this.bursts.clear();
     this.build();
   }
 
   update(dt) {
     if (this.grace > 0) this.grace -= dt;
     for (const e of this.enemies) e.update(dt, this);
+    if (this.bursts) this.bursts.update(dt);
   }
 
   updateCorpses(dt) {
     for (const e of this.enemies) if (e.neutralized) e.updateNeutralized(dt);
+    if (this.bursts) this.bursts.update(dt);
   }
 
   alertAll(position, source = 'gunshot', radius = 55) {
@@ -1150,5 +1387,9 @@ export class EnemyManager {
   dispose() {
     for (const e of this.enemies) e.dispose();
     this.enemies = [];
+    if (this.bursts) {
+      this.bursts.dispose();
+      this.bursts = null;
+    }
   }
 }
