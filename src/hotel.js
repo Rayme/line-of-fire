@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 export const HOTEL_ROUTE = [
@@ -31,17 +32,19 @@ export function buildHotel(w) {
   // Hotel materials are scoped to this World instance; the training map keeps its palette.
   w.materials.concrete.color.setHex(0x555962);
   w.materials.concreteLight.color.setHex(0x777777);
-  const std = color => new THREE.MeshStandardMaterial({color,roughness:0.9});
+  // Same edge-line depth bias as the shared world materials (see createMaterials).
+  const bias={polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1};
+  const std = color => new THREE.MeshStandardMaterial({color,roughness:0.9,...bias});
   w.materials.carpet = std(0xffffff);
   w.materials.ceiling = std(0xdcd7cc);
   w.materials.linen = std(0xe4dfd1);
   w.materials.duvet = std(0x576c7d);
   w.materials.brass = std(0xa79777);
   w.materials.roomRug = std(0x44343d);
-  w.materials.wood = new THREE.MeshStandardMaterial({color:0x342c2c,roughness:0.8});
+  w.materials.wood = new THREE.MeshStandardMaterial({color:0x342c2c,roughness:0.8,...bias});
   w.materials.coverWood = std(0x59483c);
   w.materials.coverStone = std(0xb5afa2);
-  w.materials.hotelCover = new THREE.MeshStandardMaterial({color:0xffffff,roughness:.85,vertexColors:true});
+  w.materials.hotelCover = new THREE.MeshStandardMaterial({color:0xffffff,roughness:.85,vertexColors:true,...bias});
   w.materials.exit = new THREE.MeshBasicMaterial({color:0xa8e1c8,toneMapped:false});
   // Generated textures stay inside the offline bundle: woven diamonds and a TV picture.
   const weave=document.createElement('canvas'); weave.width=weave.height=256;
@@ -57,6 +60,7 @@ export function buildHotel(w) {
   const carpetTexture=new THREE.CanvasTexture(weave);
   carpetTexture.colorSpace=THREE.SRGBColorSpace; carpetTexture.wrapS=carpetTexture.wrapT=THREE.RepeatWrapping;
   carpetTexture.anisotropy=4;
+  w.materials.carpet.map=carpetTexture;
   const screen=document.createElement('canvas'); screen.width=256; screen.height=144;
   const tv=screen.getContext('2d'); tv.fillStyle='#192e41'; tv.fillRect(0,0,256,144);
   tv.fillStyle='#9f9690'; tv.fillRect(0,78,256,66);
@@ -70,12 +74,14 @@ export function buildHotel(w) {
     if(!details.has(material)) details.set(material,[]);
     details.get(material).push([x,y+height/2,z,width,height,depth]);
   };
-  const box = (name,x,z,width,depth,y,height,material='concrete') =>
-    w.addBox({name,x,z,w:width,d:depth,y,h:height,material,edge:'edgeCool'});
-  const wall = (name,x,z,width,depth,y=0,height=3.6) => box(name,x,z,width,depth,y,height);
+  const box = (name,x,z,width,depth,y,height,material='concrete',contact=0,reach=0) =>
+    w.addBox({name,x,z,w:width,d:depth,y,h:height,material,edge:'edgeCool',contact,reach});
+  // Walls that start on a floor level get a tight contact strip along their base.
+  const wall = (name,x,z,width,depth,y=0,height=3.6) =>
+    box(name,x,z,width,depth,y,height,'concrete',y===0||y===3||y===6?.6:0,.26);
   const cover = (name,x,z,width,depth,y=0,height=1.22) => {
     const tall=height>1.8, alongX=width>=depth, length=alongX?width:depth;
-    const mesh=box(name,x,z,width,depth,y,height,'hotelCover');
+    const mesh=box(name,x,z,width,depth,y,height,'hotelCover',1);
     mesh.userData.coverKind=tall?'hotel-divider':'hotel-sideboard';
     // Colour actual struck faces, so bullet holes remain on the visible panel.
     // Vertex colours keep the complete cabinet in one draw call.
@@ -108,38 +114,45 @@ export function buildHotel(w) {
   };
   const nav = (x,y,z) => w.navigationNodes.push(v(x,y,z));
   const carpet = (x,z,width,depth,y) => {
-    const texture=carpetTexture.clone(); texture.repeat.set(width/1.15,depth/1.15); texture.needsUpdate=true;
     const mesh=w.addBox({x,z,w:width,d:depth,y:y+0.004,h:0.008,material:'carpet',edge:null,collide:false,bullet:false,shadow:false});
-    mesh.material=w.materials.carpet.clone(); mesh.material.map=texture;
+    // One shared weave texture: each runner scales its own UVs by its size
+    // instead of cloning the material, so every carpet merges into one draw.
+    const uv=mesh.geometry.attributes.uv;
+    for(let i=0;i<uv.count;i++) uv.setXY(i,uv.getX(i)*width/1.15,uv.getY(i)*depth/1.15);
     // Fine border strips follow the long direction of each runner.
     if(depth>width) for(const side of [-1,1]) detail(x+side*(width/2-0.09),z,0.035,depth,y+0.014,0.006,'brass');
     else for(const side of [-1,1]) detail(x,z+side*(depth/2-0.09),width,0.035,y+0.014,0.006,'brass');
   };
+  const lamps=[];
   const lamp = (x,y,z,lit=true) => {
     w.addBox({x,z,y,w:1.7,d:0.28,h:0.055,material:'light',edge:null,collide:false,bullet:false,shadow:false});
-    if (lit) { const light=new THREE.PointLight(0xf0e2cf,36,15,2); light.position.set(x,y-0.12,z); w.root.add(light); }
+    lamps.push([x,y,z]);
+    // Hang the light well below the fixture. A point light 0.47 m under the
+    // ceiling burns a pure white hot spot into it; from 1.35 m the ceiling stays
+    // bright but keeps its tone and the room reads more evenly.
+    if (lit) { const light=new THREE.PointLight(0xf0e2cf,15,15,2); light.position.set(x,y-1.0,z); w.root.add(light); }
   };
   const furnishings=(cx,z,y,side=1) => {
     const bx=cx+side*1.1;
-    box('hotel-bed-base',bx,z+0.6,2.1,2.85,y,0.35,'wood');
+    box('hotel-bed-base',bx,z+0.6,2.1,2.85,y,0.35,'wood',1);
     box('hotel-mattress',bx,z+0.6,2.12,2.85,y+0.35,0.25,'linen');
-    box('hotel-headboard',bx,z+2.18,2.4,0.13,y,1.25,'wood');
+    box('hotel-headboard',bx,z+2.18,2.4,0.13,y,1.25,'wood',1);
     detail(bx,z+0.2,2.14,2.0,y+0.6,0.12,'duvet');
     detail(bx,z-0.35,2.15,0.32,y+0.725,0.02,'brass');
     for(const px of [-0.51,0.51]) detail(bx+px,z+1.55,0.86,0.55,y+0.6,0.15,'linen');
     for(const px of [-1.5,1.5]) {
-      box('guest-bedside-table',bx+px,z+1.75,0.55,0.65,y,0.53,'wood');
+      box('guest-bedside-table',bx+px,z+1.75,0.55,0.65,y,0.53,'wood',1);
       detail(bx+px,z+1.75,0.21,0.2,y+0.53,0.04,'brass');
       detail(bx+px,z+1.75,0.05,0.05,y+0.57,0.25,'brass');
       detail(bx+px,z+1.75,0.3,0.3,y+0.82,0.25,'light');
     }
-    box('guest-wardrobe',cx-side*1.65,z-2.05,1.15,1.45,y,2.4,'wood');
+    box('guest-wardrobe',cx-side*1.65,z-2.05,1.15,1.45,y,2.4,'wood',1);
     for(const dx of [-0.28,0.28]) detail(cx-side*1.65+dx,z-1.31,0.018,0.025,y+0.9,0.42,'brass');
-    box('guest-tv-cabinet',bx,z-2.55,2.15,0.52,y,0.65,'wood');
+    box('guest-tv-cabinet',bx,z-2.55,2.15,0.52,y,0.65,'wood',1);
     box('guest-television',bx,z-2.76,1.92,0.1,y+1.0,1.12,'dark');
     detail(bx,z-2.699,1.79,0.012,y+1.065,0.99,'tvScreen');
     detail(bx+0.55,z-2.48,0.08,0.22,y+0.65,0.022,'dark');
-    box('guest-desk',cx-side*1.45,z+2.4,1.55,0.65,y,0.76,'wood');
+    box('guest-desk',cx-side*1.45,z+2.4,1.55,0.65,y,0.76,'wood',1);
     detail(cx-side*1.45,z+2.4,1.6,0.68,y+0.76,0.04,'brass');
     detail(cx-side*1.45,z+2.4,0.35,0.25,y+0.8,0.02,'linen');
     detail(cx,z,5.5,5.5,y+0.014,0.008,'roomRug');
@@ -251,8 +264,28 @@ export function buildHotel(w) {
   for(const [i,z] of [4,-4,-12,-20,-28].entries()) lamp(12,6.25,z,i%2===0);
   lamp(0,6.25,-29); lamp(-12,9.25,-33);
   for(const [i,z] of [-40,-48,-56,-62].entries()) lamp(-12,9.25,z,i%2===0);
-  w.scene.add(new THREE.HemisphereLight(0xd0dceb,0x303038,1.6));
-  w.scene.add(new THREE.AmbientLight(0xd5c9be,0.9));
+  // Every fixture gets a soft additive halo just under it, merged into one mesh,
+  // so the lamp reads as a light source instead of a white box. Fog is off for
+  // the halo: an additive quad must not fade toward the fog colour.
+  {
+    const canvas=document.createElement('canvas'); canvas.width=128; canvas.height=64;
+    const g=canvas.getContext('2d');
+    const falloff=g.createRadialGradient(64,32,0,64,32,64);
+    falloff.addColorStop(0,'rgba(255,255,255,1)');
+    falloff.addColorStop(0.22,'rgba(255,255,255,0.5)');
+    falloff.addColorStop(0.55,'rgba(255,255,255,0.13)');
+    falloff.addColorStop(1,'rgba(255,255,255,0)');
+    g.fillStyle=falloff; g.fillRect(0,0,128,64);
+    const texture=new THREE.CanvasTexture(canvas); texture.colorSpace=THREE.SRGBColorSpace;
+    const quads=lamps.map(([x,y,z])=>{ const quad=new THREE.PlaneGeometry(3.6,1.8); quad.rotateX(Math.PI/2); quad.translate(x,y-0.012,z); return quad; });
+    const halo=new THREE.Mesh(mergeGeometries(quads),new THREE.MeshBasicMaterial({
+      map:texture,color:0xffe6c8,transparent:true,opacity:0.55,blending:THREE.AdditiveBlending,
+      depthWrite:false,side:THREE.DoubleSide,toneMapped:false,fog:false }));
+    halo.name='hotel-lamp-halo'; halo.renderOrder=1; w.root.add(halo);
+  }
+  // Slightly stronger fill compensates for the lower lamp intensity.
+  w.scene.add(new THREE.HemisphereLight(0xd0dceb,0x303038,2.0));
+  w.scene.add(new THREE.AmbientLight(0xd5c9be,1.2));
   w.scene.fog=new THREE.FogExp2(0x15151d,0.012);
   w.scene.background=new THREE.Color(0x15151d);
   w.addSign('HOTEL','09 / GUEST CORRIDORS',v(0,2.5,10.23),[5,1.2]);
@@ -273,6 +306,5 @@ export function buildHotel(w) {
     transforms.forEach(([x,y,z,sx,sy,sz],i) => mesh.setMatrixAt(i,matrix.compose(v(x,y,z),rotation,v(sx,sy,sz))));
     mesh.name=`hotel-detail-${material}`; mesh.receiveShadow=true; w.root.add(mesh);
   }
-  carpetTexture.dispose();
   function clearFloorPoint(p) { return !((p.y===0 && p.z<14) || (p.y===3 && p.x===-12 && p.z<-29)); }
 }

@@ -3,6 +3,7 @@ import { peekOffset, sweepFraction } from './peek.js';
 import { buildSidearm } from './weapon-model.js';
 import { fitWeapon, fitReadyWeapon, viewmodelVolumes } from './weapon-collision.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -25,6 +26,122 @@ function makeFlashTexture() {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
+}
+
+// Gloved hands and sleeve, built from small rounded boxes in the sidearm's
+// local frame (before the 0.66 viewmodel scale) and merged into one mesh and
+// one edge object per hand. Every piece stays inside the three hand volumes
+// of weapon-collision.js, so the retraction fit still encloses what is drawn.
+// [w,h,d, x,y,z, rx,ry,rz, tone] — tone 0 glove, 1 sleeve, 2 cuff.
+const HAND_TONES = [0x12161c, 0x1a2029, 0x2b333e];
+const GRIP_SLANT = -0.22;
+const RIGHT_HAND = [
+  // palm behind the back strap, three fingers around the front strap
+  [0.1, 0.128, 0.05, 0.014, -0.153, 0.111, GRIP_SLANT, 0, 0, 0],
+  [0.109, 0.023, 0.03, 0.0115, -0.15, -0.0035, GRIP_SLANT, 0, 0, 0],
+  [0.109, 0.023, 0.03, 0.0115, -0.176, 0.0025, GRIP_SLANT, 0, 0, 0],
+  [0.109, 0.023, 0.03, 0.0115, -0.201, 0.008, GRIP_SLANT, 0, 0, 0],
+  // index finger: along the frame, then the pad on the trigger
+  [0.013, 0.022, 0.085, 0.0405, -0.078, 0.01, -0.05, 0, 0, 0],
+  [0.05, 0.022, 0.024, 0.018, -0.086, -0.064, 0, 0, 0, 0],
+  // thumb and its base along the left side of the frame
+  [0.014, 0.022, 0.085, -0.044, -0.066, 0.055, 0.05, 0, 0, 0],
+  [0.024, 0.04, 0.04, -0.036, -0.078, 0.095, 0, 0, 0, 0],
+  // wrist, cuff and forearm
+  [0.078, 0.04, 0.07, 0.018, -0.215, 0.122, -0.3, 0, 0, 0],
+  [0.094, 0.034, 0.094, 0.02, -0.236, 0.126, -0.34, 0, 0, 2],
+  [0.085, 0.19, 0.085, 0.02, -0.31, 0.15, -0.34, 0, 0, 1],
+];
+const LEFT_HAND = [
+  // back of the hand against the left side of the frame
+  [0.04, 0.097, 0.056, -0.062, -0.0935, 0.028, 0, 0, 0, 0],
+  // four fingers pointing forward along the trigger guard, tips turned in
+  [0.028, 0.0195, 0.076, -0.054, -0.0705, -0.039, 0, -0.1, 0, 0],
+  [0.028, 0.0195, 0.094, -0.054, -0.091, -0.048, 0, -0.1, 0, 0],
+  [0.028, 0.0195, 0.088, -0.054, -0.1115, -0.045, 0, -0.1, 0, 0],
+  [0.028, 0.0195, 0.07, -0.054, -0.132, -0.036, 0, -0.1, 0, 0],
+  // thumb forward along the frame
+  [0.016, 0.021, 0.1, -0.048, -0.049, -0.015, 0, 0, 0, 0],
+  // glove cuff closing the wrist end
+  [0.046, 0.09, 0.022, -0.064, -0.094, 0.046, 0, 0, 0, 2],
+];
+
+function buildHand(name, pieces, glove, edgeMat) {
+  const solids = [];
+  const lines = [];
+  const matrix = new THREE.Matrix4();
+  const rotation = new THREE.Quaternion();
+  const euler = new THREE.Euler();
+  for (const [w, h, d, x, y, z, rx, ry, rz, tone] of pieces) {
+    const geometry = new RoundedBoxGeometry(w, h, d, 1, Math.min(w, h, d) * 0.2);
+    const edges = new THREE.EdgesGeometry(geometry, 32);
+    matrix.compose(V(x, y, z), rotation.setFromEuler(euler.set(rx, ry, rz)), V(1, 1, 1));
+    geometry.applyMatrix4(matrix);
+    edges.applyMatrix4(matrix);
+    const color = new THREE.Color(HAND_TONES[tone]);
+    const colors = new Float32Array(geometry.attributes.position.count * 3);
+    for (let i = 0; i < colors.length; i += 3) color.toArray(colors, i);
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    solids.push(geometry);
+    lines.push(edges);
+  }
+  const mesh = new THREE.Mesh(mergeGeometries(solids), glove);
+  mesh.name = `${name}-hand`;
+  mesh.userData.pieces = pieces.length;
+  mesh.renderOrder = 20;
+  const line = new THREE.LineSegments(mergeGeometries(lines), edgeMat);
+  line.renderOrder = 21;
+  mesh.add(line);
+  solids.concat(lines).forEach(geometry => geometry.dispose());
+  return mesh;
+}
+
+// The first-person sidearm: pistol, both hands and the muzzle flash. Kept
+// free of Player state so the pose rig can be previewed in isolation.
+export function buildViewmodel() {
+  const group = new THREE.Group();
+  group.name = 'sidearm-viewmodel';
+
+  const glove = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.9, metalness: 0.02 });
+  const edgeDim = new THREE.LineBasicMaterial({ color: 0x7f8b96, transparent: true, opacity: 0.36 });
+
+  const pistol = buildSidearm({ closeUp: true });
+  group.add(pistol);
+  const slide = pistol.userData.slide;
+  // The viewmodel is drawn in the world, so it must not throw a shadow of a
+  // gun with no body attached to it.
+  pistol.traverse(mesh => {
+    if (mesh.isMesh) mesh.castShadow = false;
+    if (mesh.isMesh || mesh.isLineSegments) mesh.renderOrder = mesh.isLineSegments ? 21 : 20;
+  });
+  group.add(buildHand('right', RIGHT_HAND, glove, edgeDim));
+  group.add(buildHand('left', LEFT_HAND, glove, edgeDim));
+
+  // muzzle flash
+  const flashMat = new THREE.SpriteMaterial({
+    map: makeFlashTexture(),
+    color: 0xffe6ba,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    depthTest: false,
+    toneMapped: false,
+  });
+  const flash = new THREE.Sprite(flashMat);
+  flash.position.copy(pistol.userData.muzzle);
+  flash.scale.setScalar(0.44);
+  flash.renderOrder = 30;
+  flash.visible = false;
+  group.add(flash);
+
+  const flashLight = new THREE.PointLight(0xffcf92, 0, 5, 2);
+  flashLight.position.copy(pistol.userData.muzzle);
+  group.add(flashLight);
+
+  group.userData = { slide, flash, flashMat, flashLight, slideBaseZ: slide.position.z,
+    muzzle: pistol.userData.muzzle, ejection: pistol.userData.ejection };
+  return group;
 }
 
 export class Player {
@@ -125,60 +242,7 @@ export class Player {
   // ---------------------------------------------------------------- weapon mesh
 
   buildWeapon() {
-    const group = new THREE.Group();
-    group.name = 'sidearm-viewmodel';
-
-    const glove = new THREE.MeshStandardMaterial({ color: 0x12161c, roughness: 0.9, metalness: 0.02 });
-    const edge = new THREE.LineBasicMaterial({ color: 0xd3dade, transparent: true, opacity: 0.58 });
-    const edgeDim = new THREE.LineBasicMaterial({ color: 0x7f8b96, transparent: true, opacity: 0.36 });
-
-    const part = (w, h, d, x, y, z, mat = glove, edgeMat = edge, rx = 0, ry = 0, rz = 0) => {
-      const mesh = new THREE.Mesh(new RoundedBoxGeometry(w,h,d,1,Math.min(w,h,d)*0.16), mat);
-      mesh.position.set(x, y, z);
-      mesh.rotation.set(rx, ry, rz);
-      mesh.renderOrder = 20;
-      if (edgeMat) {
-        const lines = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry,32), edgeMat);
-        lines.renderOrder = 21;
-        mesh.add(lines);
-      }
-      group.add(mesh);
-      return mesh;
-    };
-
-    const pistol=buildSidearm({closeUp:true}); group.add(pistol);
-    const slide=pistol.userData.slide;
-    pistol.traverse(mesh=> { if(mesh.isMesh || mesh.isLineSegments) mesh.renderOrder=mesh.isLineSegments?21:20; });
-
-    // hands / sleeves — deliberately chunky so the silhouette reads at speed
-    part(0.1, 0.115, 0.15, 0.015, -0.155, 0.065, glove, edgeDim, -0.16, 0.02, -0.04);
-    part(0.09, 0.08, 0.14, -0.052, -0.09, -0.02, glove, edgeDim, -0.1, 0.0, 0.2);
-    part(0.085, 0.1, 0.18, 0.02, -0.31, 0.12, glove, edgeDim, -0.8, 0.02, -0.02);
-
-    // muzzle flash
-    const flashMat = new THREE.SpriteMaterial({
-      map: makeFlashTexture(),
-      color: 0xffe6ba,
-      transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      depthTest: false,
-      toneMapped: false,
-    });
-    const flash = new THREE.Sprite(flashMat);
-    flash.position.copy(pistol.userData.muzzle);
-    flash.scale.setScalar(0.44);
-    flash.renderOrder = 30;
-    group.add(flash);
-
-    const flashLight = new THREE.PointLight(0xffcf92, 0, 5, 2);
-    flashLight.position.copy(pistol.userData.muzzle);
-    group.add(flashLight);
-
-    group.userData = { slide, flash, flashMat, flashLight, slideBaseZ: slide.position.z,
-      muzzle:pistol.userData.muzzle, ejection:pistol.userData.ejection };
-    return group;
+    return buildViewmodel();
   }
 
   setWeaponVisible(visible) {
