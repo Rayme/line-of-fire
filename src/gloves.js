@@ -44,6 +44,14 @@ export function dressHands(group) {
   left.bar([-.065,-.073,.046],[-.054,-.047,-.014],.025,.024,panel,seam);
   left.bar([-.054,-.047,-.014],[-.05,-.05,-.059],.021,.02,leather);
   const finish={shadow:false,rough:.89,metal:.03,opacity:.49,order:21};
+  // A short embroidered chevron is visible from the eye camera.
+  right.form([[-.254,.1,.098,.134,.02],[-.246,.101,.099,.132,.02]],0x2d4455,seam);
+  for(const side of [-1,1]){
+    const x=.02+side*.048;
+    right.face([[.02,-.255,.185],[x,-.255,.162],[x,-.246,.161],[.02,-.246,.183]],0xffffff,null,true);
+    right.face([[.02,-.214,.163],[.02+side*.022,-.201,.156],[.02,-.208,.161]],0xffffff,null,true);
+  }
+  left.face([[-.085,-.142,.058],[-.046,-.142,.058],[-.046,-.133,.058],[-.085,-.133,.058]],0xffffff,null,true);
   right.mount(group,'right-hand',finish);
   return left.mount(group,'left-hand',finish);
 }

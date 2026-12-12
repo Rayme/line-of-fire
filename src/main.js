@@ -1,3 +1,5 @@
+import { Album } from './folds.js';
+import { Shoulder } from './shoulder.js';
 import { Showroom } from './showroom.js';
 import * as THREE from 'three';
 import { createWorld } from './world.js';
@@ -44,7 +46,7 @@ class Game {
     this.audio = new AudioEngine();
     this.ui = new UI();
     this.effects = new Effects(this.scene);
-    this.world = createWorld(this.scene, 'meridian');
+    this.world = createWorld(this.scene, 'harbor');
     this.checkpoint = null;
     this.mission = new Mission(this.world);
 
@@ -63,6 +65,8 @@ class Game {
     this.enemies = null;
     this.player = null;
 
+    this.shoulder=new Shoulder();
+    this.album=new Album();
     this.buildPlayer();
     this.buildEnemies();
 
@@ -77,9 +81,12 @@ class Game {
         if (id) { this.changeMap(id); this.startGame(); }
       },
       map: id => this.changeMap(id),
+      adjust: (name,value)=>{this.player[name]=value;},
+      trim: id => {this.album.wear(id,this);this.forceRender=true;},
       quality: value => { this.quality = value; this.resize(); },
     });
     this.ui.setMission(this.world, this.enemies.total);
+    this.album.sync(this);
 
     this.showroom = new Showroom();
     this.bindDom();
@@ -206,6 +213,8 @@ class Game {
     const ratio = this.quality === 'high' ? Math.min(native, 2) :
       this.quality === 'low' ? Math.min(native, .8, 1440/w) :
       Math.min(native, 1.5, Math.sqrt(2700000/(w*h))) * this.autoScale;
+    // Switch off costly depth passes on the low preset without rebuilding maps.
+    this.renderer.shadowMap.enabled=this.quality!=='low';
     this.renderer.setPixelRatio(ratio);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -215,6 +224,7 @@ class Game {
   // -------------------------------------------------------------- run lifecycle
 
   resetRun(saved) {
+    this.shoulder.reset();
     this.frameBudget.length = 0;
     this.checkpoint = saved || null;
     this.mission = new Mission(this.world, saved);
@@ -267,7 +277,9 @@ class Game {
     this.checkpoint = null;
     this.mission = new Mission(this.world);
     this.ui.setMission(this.world, this.enemies.total);
+    this.album.sync(this);
     this.player.reset(this.world.spawn, this.world.spawnYaw);
+    this.shoulder.reset();
     this.player.setWeaponVisible(false);
     this.ui.showMenu();
     this.menuTime = 0;
@@ -287,7 +299,9 @@ class Game {
     const p = this.player.position;
     const point = this.mission.update(dt,p,this.input.isDown('KeyF'));
     if (point) {
-      if (this.world.objective === 'relay') {
+      if(this.world.objective==='escort'){
+        this.audio.tone({freq:392,endFreq:784,dur:.38,vol:.07,send:.36});
+      } else if (this.world.objective === 'relay') {
         this.enemies.alertAll(p, 'signal', 17);
         this.audio.tone({freq:440,endFreq:880,dur:.32,vol:.07,send:.35});
       } else this.audio.uiClick();
@@ -415,7 +429,7 @@ class Game {
     this.player.shake = Math.min(1, this.player.shake + 0.08);
     if (remaining === 0 && this.state === 'playing') {
       if (this.world.objective === 'eliminate') this.beginVictory();
-      else this.ui.toast(this.world.objective === 'relay' ? '威胁已解除 · 继续任务' : '威胁已解除，继续前往安全出口');
+      else this.ui.toast(this.world.objective !== 'escape' ? '威胁已解除 · 继续任务' : '威胁已解除，继续前往安全出口');
     }
   }
 
@@ -517,6 +531,13 @@ class Game {
 
   positionMenuCamera(dt) {
     this.menuTime += dt;
+    if(this.world.id==='harbor'){
+      const drift=Math.sin(this.menuTime*.1);
+      this.camera.position.set(-11+drift*2.3,6.4,34);
+      this.camera.rotation.order='YXZ';
+      this.camera.lookAt(-9,7.4,1);
+      return;
+    }
     if (this.world.id === 'meridian') {
       const angle = -.32 + Math.sin(this.menuTime * .09) * .14;
       this.camera.position.set(11.4*Math.sin(angle), 4.4, 11+11.4*Math.cos(angle));
@@ -543,12 +564,20 @@ class Game {
     }
 
     if (this.state === 'playing') {
+      if(this.input.consume('KeyV')){
+        this.shoulder.enabled=!this.shoulder.enabled;
+        this.ui.toast(this.shoulder.enabled?'第三人称  ·  X 换肩':'第一人称');
+      }
+      if(this.input.consume('KeyX') && this.shoulder.enabled) this.shoulder.side*=-1;
       this.runTime += elapsed;
       this.player.update(dt);
       if (this.state !== 'playing') return;
       this.updateMission(dt);
       if (this.checkObjective()) return;
-      if (!this.debugNoAI) this.enemies.update(dt);
+      if (!this.debugNoAI) {
+        this.album.update(this);
+        this.enemies.update(dt);
+      }
       this.world.update(dt);
       this.effects.update(dt);
       this.ui.setEnemyCount(this.enemies.remaining);
@@ -606,8 +635,7 @@ class Game {
     this.adaptResolution(elapsed);
     this.update(dt, elapsed);
     if (this.forceRender || (this.state !== 'paused' && this.state !== 'dead' && this.state !== 'cleared')) {
-      this.enemies.prepareRender(this.camera);
-      this.renderer.render(this.scene, this.camera);
+      this.shoulder.render(this,dt);
       this.forceRender = false;
       if (!this.perf.hidden) {
         this.perfFrames++;
@@ -683,6 +711,8 @@ class Game {
       enemies: this.enemies.getDebugState(),
       pointerLocked: document.pointerLockElement === this.canvas,
       map: this.world.id,
+      thirdPerson:this.shoulder.enabled,
+      convoy:this.mission.convoy?.progress,
       completed:[...this.mission.completed],
       checkpoint:!!this.checkpoint,
       objective: this.world.objective,

@@ -1,3 +1,4 @@
+import { Album } from '../src/folds.js';
 import { ShaderLib } from 'three';
 // Exercise actual Game, UI, Input and Three transforms without a graphics driver.
 // Only platform services (DOM, WebGL, audio, pointer lock) are substituted.
@@ -60,6 +61,8 @@ const g=window.__LOF;
 assert.ok(g);
 const tick=n=>{for(let i=0;i<n;i++){g.update(1/60);g.input.endFrame();}g.loop();};
 const go=(x,y,z)=>g.debugTeleport(x,y,z);
+assert.equal(g.world.id,'harbor');
+maps[2].click();
 assert.equal(g.world.id,'meridian');
 // The gallery uses real models but keeps the live mission and camera intact.
 const assertBatch=(name)=>{
@@ -87,8 +90,11 @@ for(const id of ['eclipse','warden-mask','valet-mask','oracle-mask']) {
     assert.ok(o.matrixWorld.elements.every(Number.isFinite));
     if(o.geometry) assert.ok(o.geometry.attributes.position.array.every(Number.isFinite));
     if(o.material?.isMeshStandardMaterial) {
-      const shader={uniforms:{},fragmentShader:ShaderLib.standard.fragmentShader};
+      const shader={uniforms:{},vertexShader:ShaderLib.standard.vertexShader,fragmentShader:ShaderLib.standard.fragmentShader};
       o.material.onBeforeCompile(shader);
+      assert.equal(shader.uniforms.loom.value.name,'grain-atlas');
+      assert.match(shader.fragmentShader,/roughnessFactor/);
+      assert.match(shader.vertexShader,/weavePos=position/);
       assert.match(shader.fragmentShader,/totalEmissiveRadiance \+= diffuseColor/);
       assert.ok(Number.isFinite(shader.uniforms.penRim.value));
     }
@@ -186,3 +192,133 @@ assert.equal(store.get('lof.badges.v1.meridian'),'6');
 get('end-menu-button').click();tick(1);
 assert.equal(g.state,'menu');
 console.log('PASS chapter selection, pause, next, hotel saves, relay retry, extraction, restart, auto resolution');
+maps[3].click();get('start-button').click();g.debugNoAI=true;
+go(-6,0,29);
+g.input.pressed.add('KeyV');tick(3);
+const shoulder=g.shoulder;
+assert.ok(shoulder.enabled && shoulder.runner.visual.visible && g.player.weapon.visible);
+assert.ok(shoulder.camera.position.z>g.camera.position.z+1);
+g.input.pressed.add('KeyX');
+for(let i=0;i<36;i++) {
+  g.update(1/60);g.input.endFrame();shoulder.render(g,1/60);
+}
+assert.equal(shoulder.side,-1);
+assert.ok(shoulder.camera.position.x<g.camera.position.x);
+g.input.mouse[2]=true;tick(9);
+assert.ok(!shoulder.runner.visual.visible);
+g.input.mouse[2]=false;tick(30);
+g.player.ammo=4;
+g.input.pressed.add('KeyR');
+const stages=new Set();
+for(let i=0;i<140;i++){
+  g.update(1/60);g.input.endFrame();shoulder.render(g,1/60);
+  const actor=shoulder.runner;
+  assert.ok(actor.visual.visible,'shoulder view during reload '+i);
+  if(i===34){
+    const frozen=g.player.reloadTimer;
+    g.pauseGame();
+    tick(5);
+    assert.equal(g.player.reloadTimer,frozen);
+    assert.ok(actor.visual.visible);
+    get('resume-button').click();
+  }
+  if(actor.outgoing.visible)stages.add('drop');
+  if(actor.incoming.visible)stages.add('fresh');
+  if(!g.player.reloading)break;
+}
+assert.equal(stages.size,2);
+assert.ok(shoulder.runner.gun.userData.magazine.visible);
+assert.ok(!shoulder.runner.outgoing.visible && !shoulder.runner.incoming.visible);
+assert.equal(g.player.ammo,g.player.magSize);
+console.log('PASS continuous third person reload, pause, both stages and return');
+// Exercise a full compression and recovery, with the feet at floor level.
+const courier=shoulder.runner;
+g.input.keys.add('KeyC');
+for(let i=0;i<60;i++){g.update(1/60);shoulder.render(g,1/60);}
+assert.ok(courier.crouchT>.94 && courier.pelvis.position.y<-.43);
+assert.ok(Math.abs(courier.headVisual.getWorldPosition(courier.position.clone()).y-g.player.eyeCrouch)<.04);
+for(const leg of courier.legs){
+  const boot=leg.shoe.getWorldPosition(leg.hip.position.clone());
+  assert.ok(Math.abs(boot.y-.05)<.01);
+}
+g.input.clear();
+for(let i=0;i<60;i++){g.update(1/60);shoulder.render(g,1/60);}
+assert.ok(courier.crouchT<.04 && courier.pelvis.position.y>-.1);
+console.log('PASS seated crouch, planted boots and rise');
+g.input.keys.add('KeyW');g.input.keys.add('ShiftLeft');
+const heels=[0,0];
+for(let frame=0;frame<50;frame++){
+  g.update(1/60);shoulder.render(g,1/60);
+  for(const [i,leg] of courier.legs.entries()){
+    const boot=leg.shoe.getWorldPosition(courier.position.clone());
+    assert.ok(boot.y>.042 && boot.y<.39);
+    heels[i]=Math.max(heels[i],boot.y);
+  }
+}
+assert.ok(courier.gait.run>.95 && heels.every(y=>y>.23));
+g.input.clear();
+g.input.pressed.add('Space');
+let jumped=false,landed=false;
+for(let frame=0;frame<70;frame++){
+  g.update(1/60);g.input.endFrame();shoulder.render(g,1/60);
+  jumped ||= !g.player.grounded;
+  landed ||= jumped && g.player.grounded && g.player.landingDip<-.015;
+}
+assert.ok(jumped && landed && courier.shadow.visible);
+console.log('PASS alternating sprint heels, jump and landing');
+assert.ok(shoulder.runner.visual.visible);
+go(0,0,29.22);tick(3);
+assert.ok(!shoulder.runner.visual.visible);
+go(-6,0,29);g.input.keys.add('KeyF');tick(3);
+assert.equal(g.checkpoint.completed.length,1);
+g.input.clear();
+g.debugDamage('head');tick(125);
+get('checkpoint-button').click();
+assert.ok(g.mission.convoy.position.equals(g.checkpoint.position));
+g.debugNoAI=true;
+for(let i=0;i<950 && !g.mission.convoy.done;i++){
+  const p=g.mission.convoy.position;
+  go(p.x,0,p.z);g.updateMission(.08);
+}
+assert.ok(g.mission.convoy.done);
+go(0,0,-36);tick(62);
+assert.equal(g.ui.endTitle.textContent,'ALL ABOARD');
+get('end-menu-button').click();tick(1);
+assert.ok(!shoulder.runner.visual.visible);
+console.log('PASS harbor escort / retry / ferry, shoulder swap, close wall and ADS fallback');
+for(const [id,n] of [['motion',0],['sensitivity',145]]) {
+  get(id).value=String(n);
+  get(id).dispatchEvent(new Event('input'));
+  get(id).dispatchEvent(new Event('change'));
+  assert.equal(g.player[id],n/100);
+  assert.equal(store.get('lof.controls.'+id),String(n));
+}
+console.log('PASS control adjustments and saved zero motion');
+
+get('start-button').click();
+g.debugNoAI=false;
+const folds=g.world.folds;
+assert.equal(get('trim').children.filter(c=>c.disabled).length,4);
+for(const [i,item] of folds.items.entries()){
+  g.debugTeleport(...item.root.position.toArray());
+  g.update(1/60);
+  assert.ok(!item.root.visible);
+  assert.equal(g.album.masks.harbor,(1<<(i+1))-1);
+  assert.equal(new Album().masks.harbor,g.album.masks.harbor);
+  if(!i){
+    g.startGame();
+    assert.ok(!item.root.visible,'replay keeps collected birds');
+  }
+}
+assert.equal(new Album().trim,'harbor');
+assert.equal(get('trim').children.filter(c=>c.disabled).length,3);
+assert.equal(g.shoulder.tint,0x64ff9f);
+get('trim').value='default';
+get('trim').dispatchEvent(new Event('change'));
+assert.equal(new Album().trim,'default');
+assert.equal(g.shoulder.tint,0x69dedf);
+g.changeMap('interior');
+assert.ok(g.world.folds.items.every(i=>i.root.visible));
+g.changeMap('harbor');
+assert.ok(g.world.folds.items.every(i=>!i.root.visible));
+console.log('PASS optional birds persist on replay, unlock matching trim and stay separate by chapter');

@@ -90,6 +90,8 @@ export class Player {
     this.standHeight = 1.8;
     this.crouchHeight = 1.24;
     this.height = this.standHeight;
+    this.sensitivity=1;
+    this.motion=.7;
     this.eyeStand = 1.66;
     this.eyeCrouch = 1.02;
     this.eyeHeight = this.eyeStand;
@@ -119,8 +121,11 @@ export class Player {
     this.wounded = false;
     this.shake = 0;
     this.landingDip = 0;
+    this.stepOffset=0;
+    this.bank=0;
+    this.jumpBuffer=0;
+    this.stepTimer=0;
     this.bobTime = 0;
-    this.stepTimer = 0;
     this.time = 0;
 
     this.ammo = 12;
@@ -205,6 +210,10 @@ export class Player {
     this.wounded = false;
     this.shake = 0;
     this.landingDip = 0;
+    this.stepOffset=0;
+    this.bank=0;
+    this.jumpBuffer=0;
+    this.stepTimer=0;
     this.bobTime = 0;
     this.ammo = this.magSize;
     this.reloading = false;
@@ -283,7 +292,7 @@ export class Player {
 
   updateCamera(dt) {
     const bobStrength = this.dead ? 0 : (this.grounded ? Math.min(1, this.horizontalSpeed / 5.5) : 0) * (this.aiming ? 0.22 : 1);
-    const bobY = Math.sin(this.bobTime * 2.0) * 0.025 * bobStrength;
+    const bobY = Math.sin(this.bobTime * 2.0) * 0.016 * bobStrength;
     const bobX = Math.cos(this.bobTime) * 0.014 * bobStrength;
     const wobble = this.woundLevel >= 2 ? Math.sin(this.time * 2.3) * 0.012 : this.woundLevel >= 1 ? Math.sin(this.time * 1.7) * 0.005 : 0;
 
@@ -293,10 +302,11 @@ export class Player {
 
     this.getEyePosition(this.camera.position);
     // Cosmetic bob/shake is swept as well so a leaning camera cannot clip a corner.
-    const cosmetic=V(bobX+shakeX,bobY+this.landingDip+shakeY,0);
+    const cosmetic=V(bobX+shakeX,bobY+this.landingDip+shakeY,0).multiplyScalar(this.motion);
+    cosmetic.y+=this.stepOffset;
     this.camera.position.addScaledVector(cosmetic,sweepFraction(this.world,this.camera.position,cosmetic,0.17));
-    this.roll = -this.peekAmount*0.16 + (this.sprinting ? -this.strafe * 0.012 : 0) + wobble + shakeRoll + this.deathRoll;
-    this.camera.rotation.set(this.pitch + wobble * 0.7, this.yaw, this.roll);
+    this.roll = -this.peekAmount*0.16 + this.motion*(this.bank+wobble+shakeRoll) + this.deathRoll;
+    this.camera.rotation.set(this.pitch + wobble * 0.7 * this.motion, this.yaw, this.roll);
     this.camera.updateMatrixWorld(true);
   }
 
@@ -328,17 +338,18 @@ export class Player {
 
     // ---- look ----
     const look = this.input.consumeMouseDelta();
-    const sens = (this.aiming ? 0.00155 : 0.00225) * (this.woundLevel >= 2 ? 0.86 : 1);
-    this.yaw -= Math.max(-120, Math.min(120, look.x)) * sens;
-    this.pitch -= Math.max(-120, Math.min(120, look.y)) * sens;
+    const sens = this.sensitivity*THREE.MathUtils.lerp(.00225,.00155,this.adsT) * (this.woundLevel >= 2 ? 0.86 : 1);
+    this.yaw -= THREE.MathUtils.clamp(look.x,-900,900) * sens;
+    this.pitch -= THREE.MathUtils.clamp(look.y,-900,900) * sens;
     this.pitch = Math.max(-1.42, Math.min(1.42, this.pitch));
-    this.lookSwayX = damp(this.lookSwayX, Math.max(-1, Math.min(1, look.x / 25)), 10, dt);
-    this.lookSwayY = damp(this.lookSwayY, Math.max(-1, Math.min(1, look.y / 25)), 10, dt);
+    this.lookSwayX = damp(this.lookSwayX, Math.max(-1, Math.min(1, look.x / Math.max(5,dt*1500))), 10, dt);
+    this.lookSwayY = damp(this.lookSwayY, Math.max(-1, Math.min(1, look.y / Math.max(5,dt*1500))), 10, dt);
 
     // ---- input axes ----
     let forward = (this.input.isDown('KeyW') ? 1 : 0) - (this.input.isDown('KeyS') ? 1 : 0);
     let strafe = (this.input.isDown('KeyD') ? 1 : 0) - (this.input.isDown('KeyA') ? 1 : 0);
     this.strafe = strafe;
+    this.bank=damp(this.bank,-strafe*(this.sprinting ? .017 : .008)*(1-this.adsT),12,dt);
     const moving = forward !== 0 || strafe !== 0;
 
     this.crouching = this.input.isDown('KeyC') || this.input.isDown('ControlLeft') || this.input.isDown('ControlRight');
@@ -374,14 +385,17 @@ export class Player {
       wishZ = dir.z * speed;
     }
 
-    const accel = this.grounded ? (moving ? 42 : 18) : 10;
+    const reversing=this.velocity.x*wishX+this.velocity.z*wishZ<0;
+    const accel=this.grounded ? (reversing?54:moving?39:32) : 10;
     this.velocity.x = damp(this.velocity.x, wishX, accel, dt);
     this.velocity.z = damp(this.velocity.z, wishZ, accel, dt);
     if (Math.abs(this.velocity.x) < 0.003) this.velocity.x = 0;
     if (Math.abs(this.velocity.z) < 0.003) this.velocity.z = 0;
 
     // jump
-    if (this.grounded && this.input.consume('Space')) {
+    this.jumpBuffer=this.input.consume('Space') ? .105 : Math.max(0,this.jumpBuffer-dt);
+    if (this.grounded && this.jumpBuffer>0) {
+      this.jumpBuffer=0;
       this.velocity.y = 6.3;
       this.grounded = false;
       this.audio.jump();
@@ -400,6 +414,8 @@ export class Player {
     );
     this.horizontalSpeed = Math.hypot(this.position.x - prevX, this.position.z - prevZ) / Math.max(dt, 0.0001);
 
+    const oldFloor=this.position.y;
+    const supported=this.grounded;
     // vertical support / gravity
     if (this.grounded) {
       const support = this.world.walkableTop(this.position.x, this.position.z, this.radius, this.position.y + this.stepHeight);
@@ -445,16 +461,22 @@ export class Player {
       this.position.y = nextY;
     }
 
-    // footsteps
-    if (this.grounded && this.horizontalSpeed > 1.2) {
-      this.stepTimer -= dt * (this.sprinting ? 1.5 : this.crouching ? 0.65 : 1);
-      if (this.stepTimer <= 0) {
-        this.audio.footstep(this.sprinting ? 1.8 : 1, 0);
-        this.stepTimer = this.sprinting ? 0.28 : this.crouching ? 0.62 : 0.42;
+    // Smooth stair discontinuities on the camera only. Collision and body
+    // stay on the authoritative floor, including when descending backwards.
+    if(supported && this.grounded)
+      this.stepOffset=THREE.MathUtils.clamp(this.stepOffset+oldFloor-this.position.y,-.31,.31);
+    this.stepOffset=damp(this.stepOffset,0,17,dt);
+    // Distance-driven beats align the footfall and view dip across frame rates.
+    if(this.grounded && this.horizontalSpeed>1.2) {
+      const stride=this.sprinting?1.96:this.crouching?1.23:1.73;
+      const travel=this.horizontalSpeed*dt/stride;
+      this.bobTime+=travel*Math.PI;
+      this.stepTimer-=travel;
+      if(this.stepTimer<=0) {
+        this.audio.footstep(this.sprinting?1.55:this.crouching ? .55 : 1,Math.cos(this.bobTime)*.12);
+        this.stepTimer+=1;
       }
-    } else {
-      this.stepTimer = Math.max(0, this.stepTimer - dt);
-    }
+    } else this.stepTimer=Math.min(.38,this.stepTimer);
 
     // ---- weapon state ----
     if (this.reloading) {
@@ -476,11 +498,6 @@ export class Player {
     if (this.input.consume('KeyR')) this.startReload();
 
     // ---- bob, camera and weapon ----
-    if (this.grounded && this.horizontalSpeed > 0.2) {
-      this.bobTime += dt * (this.sprinting ? 12.5 : this.crouching ? 5.5 : 8.5) * Math.min(1, this.horizontalSpeed / 5.5);
-    } else {
-      this.bobTime += dt * 1.2;
-    }
 
     this.updateADS(dt);
     this.updatePeek(dt);

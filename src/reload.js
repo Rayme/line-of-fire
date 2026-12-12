@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Etching } from './engraving.js';
 
 const {smoothstep,clamp}=THREE.MathUtils;
-const release=.21, seat=.728;
+export const release=.21, seat=.728;
 export const reloadCues=[[release,'drop'],[seat,'seat'],[.914,'return']];
 const down=new THREE.Vector3(0,-1,0);
 

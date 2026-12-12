@@ -1,3 +1,4 @@
+import { finish } from './surfaces.js';
 import * as THREE from 'three';
 
 // Small faceted sculptures. Every rigid part has one surface batch and one
@@ -115,6 +116,7 @@ export class Etching {
           float edge = 1.0 - saturate(dot(normalize(vViewPosition), normal));
           totalEmissiveRadiance += diffuseColor.rgb * 0.18 + vec3(0.72,0.86,1.0)*penRim*edge*edge*edge;`);
       };
+      finish(m,/jacket|sleeve|cuff|boot|gaiter|trouser|glove|waist|vent|hand|braid/.test(name)?'satin':'alloy');
       const mesh=new THREE.Mesh(g,m);
       mesh.name=name+'-faces';
       mesh.castShadow=shadow;

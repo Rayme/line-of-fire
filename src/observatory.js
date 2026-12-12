@@ -151,7 +151,13 @@ export function buildObservatory(w) {
   w.scene.fog=new THREE.FogExp2(0x34445a,.014);
   w.scene.add(new THREE.HemisphereLight(0xd4eaff,0x6c5168,2.1));
   const moon=new THREE.DirectionalLight(0xffdfb8,2.1);
-  moon.position.set(-8,12,-7); w.scene.add(moon);
+  moon.position.set(-38,57,-33);
+  moon.castShadow=true;
+  moon.shadow.mapSize.set(1536,1536);
+  moon.shadow.normalBias=.045;moon.shadow.bias=-.00022;
+  Object.assign(moon.shadow.camera,{left:-49,right:49,bottom:-42,top:42,near:1,far:145});
+  moon.shadow.camera.updateProjectionMatrix();
+  w.scene.add(moon);
   const rim=new THREE.DirectionalLight(0x92cfff,1.35);
   rim.position.set(9,4,8); w.scene.add(rim);
   const red=new THREE.PointLight(0xff3933,124,14,2);
@@ -165,7 +171,7 @@ export function buildObservatory(w) {
   });
   w.materials.edgeCool.opacity=.49;
   const block=(name,x,z,y,width,d,h,material='slate',edge='edgeCool')=>
-    w.addBox({name,x,z,y,w:width,d,h,material,edge,shadow:false,contact:y>=0 && h>=1?.88:0});
+    w.addBox({name,x,z,y,w:width,d,h,material,edge,shadow:h>.4,contact:y>=0 && h>=1?.88:0});
   const trim=(x,y,z,width,h,d,m='gold')=>w.addAccent(x,y,z,width,h,d,m);
   const sign=(title,sub,x,y,z,width=4,rotation=0)=>w.addSign(title,sub,v(x,y,z),[width,width/4],rotation);
   // The facade is broken into three steps. Every floor extends down to

@@ -13,7 +13,15 @@
 
 对于当前这种极简线条风格，**继续用 Three.js 基础几何体 + 代码建图，通常比导入 Blender 场景更快、更统一**。只有角色和场景开始追求写实细节时，才值得上外部资产。
 
-## 三章与任务
+## 四章与任务
+
+港区的货柜、吊机、船体和巡逻点位于 `src/harbor.js`，海面、天空和远山位于 `src/tide.js`。地面虚线和飞行轨迹共用 `src/convoy.js` 的 waypoints。调整折点后请同步核对 stops 和泊位光圈，运行 npm test 验证整条路线。
+
+第三人称使用独立的渲染相机，角色只参与画面绘制。主角和守卫在 `src/gait.js` 中共用足部落点与膝盖解算，分别按各自的视线下降量屈膝。两个视角使用 `src/reload.js` 的同一组换弹时间点。修改 `src/shoulder.js` 时请验证越肩换弹不中断、暂停与恢复、贴墙回收、换肩和下蹲。
+
+`src/surfaces.js` 在首次使用时生成一张 256 × 256 的可平铺纹理，RGBA 四个通道分别存放低频纹理、方向纹理、颗粒和编织图案。地图在静态合批后按材质名称选择表面效果，活动模型按局部坐标采样。新增效果时请保留原有的着色器钩子和独立缓存键。港口的倒影复用场景几何，切换章节时随地图释放渲染目标。
+
+`src/folds.js` 的 collection 包含每章的绣线名、颜色和三个地面坐标。坐标顺序对应存档中的三个位，发布后应保持顺序。新增章节时也要补上该配置。测试覆盖地面支撑、跨楼层隔离、重新开局和换色。
 
 章节顺序、标题、挑战与同步逻辑在 `src/mission.js`。天文台使用 `src/observatory.js` 创建，三个终端坐标、触发点、指引和灯环共享 `world.stations`。变动后运行 `npm test`，核对双向行走、两种同步顺序和死亡重试。新地图需要在 `src/world.js` 注册构造函数，并在标题导航中添加同名的 `data-map` 按钮。
 
@@ -23,12 +31,12 @@
 
 ### 快速换皮
 
-入口在 `Enemy.buildModel()`。默认使用 `src/guards/masquerade.js`，三章各有独立的头饰、衣领与面具。调色看 `costumes`，局部形体看 `headdress`、`jacket` 和 `limbs`。用 `?guard=current` 或 `?guard=trench` 可在实战中对照旧造型。修改身形时还需校对 `src/guards/distance.js` 的远景关节尺寸和实例容量。
+入口在 `Enemy.buildModel()`。默认使用 `src/guards/masquerade.js`，前三章各有独立的头饰、衣领与面具。调色看 `costumes`，局部形体看 `headdress`、`jacket` 和 `limbs`。用 `?guard=current` 或 `?guard=trench` 可在实战中对照旧造型。修改身形时还需校对 `src/guards/distance.js` 的远景关节尺寸和实例容量。
 
 ### 线稿、环境与鉴赏室
 
 - `src/engraving.js` 的 `Etching` 把每个刚性部件合成表面、发光面和线稿，最多三个绘制对象。只描轮廓、折面和接缝。形体的 `box` 参数以中心为准，与 `World.addBox` 采用底面高度的习惯不同。
-- `src/vault.js`、`src/grand-hotel.js` 和 `src/celestial.js` 分别绘制三章的装饰层。装饰层不写入碰撞列表。挪动墙体或家具后要核对装饰、标牌和地面反光的位置。
+- `src/vault.js`、`src/grand-hotel.js` 和 `src/celestial.js` 分别绘制前三章的装饰层。装饰层不写入碰撞列表。挪动墙体或家具后要核对装饰、标牌和地面反光的位置。
 - `src/weapon-model.js` 和 `src/gloves.js` 绘制第一人称道具与手套。`src/showroom.js` 复用道具和服装的构建函数，使用独立的场景、相机与灯光。四个模型按需创建，切换时复用。
 
 内区材质和部件如下。

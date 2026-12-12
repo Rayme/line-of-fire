@@ -53,6 +53,7 @@
           <div class="note-line"><span>C</span> 蹲伏</div>
           <div class="note-line"><span>Q / E</span> 探身</div>
           <div class="note-line"><span>R</span> 换弹</div>
+          <div class="note-line"><span>V / X</span> 视角 / 换肩</div>
         </div>
 
         <div class="weapon-block">
@@ -130,7 +131,7 @@
             <span class="button-arrow">→</span>
           </button>
         </div>
-        <div class="chapter-head"><span>选择章节</span><span id="record"></span></div>
+        <div class="chapter-head"><span>选择章节</span><span id="fold-record"></span><span id="record"></span></div>
         <nav id="map-select" aria-label="选择章节">
           <button type="button" data-map="interior">
             <svg viewBox="0 0 90 54" aria-hidden="true"><path d="M7 44V17L38 5l44 12v27L42 51Z M7 17l35 12 40-12M42 29v22M38 5v13l-16 6v8l20 7 21-6V23 M22 32l-12 6m53-5 19 5 M24 47v-7l7 2v6"/></svg>
@@ -144,6 +145,10 @@
             <svg viewBox="0 0 90 54" aria-hidden="true"><circle cx="45" cy="26" r="21"/><circle cx="45" cy="26" r="7"/><ellipse cx="45" cy="26" rx="36" ry="9" transform="rotate(-25 45 26)"/><ellipse cx="45" cy="26" rx="10" ry="24" transform="rotate(-28 45 26)"/><path d="M22 50h46M45 1v7M45 44v6"/></svg>
             <span><small>03 &nbsp; MERIDIAN</small>子午线天文台</span>
           </button>
+          <button type="button" data-map="harbor">
+            <svg viewBox="0 0 90 54" aria-hidden="true"><path d="M3 46h84M8 50h48m6 0h15M14 46l7-23h11l9 23m-21 0 7-17 8 17M6 22 80 5v6L6 28Zm5-1L27 3l34 6M21 18l6-15 7 12m25 2v15m7-17v17m-14 0h21v11H52Zm6 2v7m4-7v7m5-7v7"/></svg>
+            <span><small>04 &nbsp; LOW TIDE</small>潮汐港</span>
+          </button>
         </nav>
         <dialog id="help" class="panel">
           <div class="panel-kicker">FIELD MANUAL</div>
@@ -154,7 +159,8 @@
             <div><kbd>空格</kbd>跳跃</div><div><kbd>C</kbd>下蹲</div>
             <div><kbd>Q / E</kbd>探身</div><div><kbd>左键</kbd>射击</div>
             <div><kbd>右键</kbd>瞄准</div><div><kbd>R</kbd>换弹</div>
-            <div><kbd>F</kbd>按住同步</div><div><kbd>M</kbd>静音</div>
+            <div><kbd>V</kbd>切换视角</div><div><kbd>X</kbd>左右换肩</div>
+            <div><kbd>F</kbd>交互 / 同步</div><div><kbd>M</kbd>静音</div>
             <div><kbd>ESC</kbd>暂停</div><div><kbd>F3</kbd>性能统计</div>
           </div>
           <p>检查点仅在本局有效。重开或返回标题将丢弃进度。各章节单独记录无续关的最佳时间和挑战。不同挑战可分多局完成。</p>
@@ -170,6 +176,18 @@
         <div class="panel-kicker">INTERMISSION</div>
         <h2>PAUSED</h2>
         <p class="panel-copy">枪声还在等你。</p>
+        <div class="feel-controls">
+          <label for="sensitivity">鼠标灵敏度</label>
+          <input type="range" id="sensitivity" min="25" max="200" step="5" value="100">
+          <output id="sensitivity-value" for="sensitivity">100%</output>
+          <label for="motion">镜头晃动</label>
+          <input type="range" id="motion" min="0" max="100" step="5" value="70">
+          <output id="motion-value" for="motion">70%</output>
+          <label for="trim">绣线配色</label>
+          <select id="trim"></select>
+          <span id="fold-count"></span>
+          <span id="fold-clue"></span>
+        </div>
         <div class="panel-actions">
           <button id="resume-button" class="primary-button compact" type="button">
             <span class="button-copy">继续<em>RESUME</em></span><span class="button-arrow">→</span>
@@ -178,7 +196,7 @@
           <button id="pause-menu-button" class="ghost-button" type="button">返回标题 / TITLE</button>
         </div>
         <div class="pause-controls">
-          <span>F 同步</span><span>WASD 移动</span><span>左键 射击</span><span>右键 瞄准</span><span>R 换弹</span><span>SHIFT 冲刺</span><span>C 蹲伏</span><span>Q / E 左右探身</span>
+          <span>V 视角</span><span>X 换肩</span><span>F 交互</span><span>WASD 移动</span><span>左键 射击</span><span>右键 瞄准</span><span>R 换弹</span><span>SHIFT 冲刺</span><span>C 蹲伏</span><span>Q / E 左右探身</span>
         </div>
       </div>
     </section>

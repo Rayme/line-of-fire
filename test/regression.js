@@ -809,4 +809,106 @@ check('relay requires local sustained interaction, both orders, all links, then 
   roofEnemies.reset(['M-1','M-2']);assert.equal(roofEnemies.remaining,16);
   roofEnemies.dispose();roof.dispose();assert.equal(roofScene.children.length,0);
 });
+const portScene=new THREE.Scene(), port=new World(portScene,'harbor');
+player.world=port;
+check('a fast turn uses full mouse travel, ground braking stops drift, jump can be queued',()=>{
+  reset(0,0,36);
+  input.dx=250;tick();
+  assert.ok(Math.abs(player.yaw+250*.00225)<.00001);
+  reset(0,0,36);
+  input.keys.add('KeyW'); tick(30); input.clear();
+  const stop=player.position.clone();tick(30);
+  assert.ok(player.position.distanceTo(stop)<.2);
+  player.grounded=false;player.position.y=.04;player.velocity.y=-3;
+  input.pressed.add('Space');tick(6);
+  assert.ok(!player.grounded && player.velocity.y>0);
+  reset(0,0,36);
+});
+const crew = new EnemyManager({scene:portScene,world:port,player,callbacks:silent});
+check('harbor guard posts and patrol lanes are clear',()=>{
+  reset(0,0,36);
+  assert.ok(clearPosition(port,player.position));
+  for(const guard of crew.enemies){
+    assert.ok(clearPosition(port,guard.position),guard.id);
+    if(guard.patrol)assert.ok(clearRoute(port,...guard.patrol),guard.id+' patrol');
+    guard.updateVision();
+    assert.ok(!guard.visiblePlayer,guard.id+' at spawn');
+  }
+});
+check('the quay can be walked from spawn through every bend to the ferry',()=>{
+  reset(0,0,36);walkTo(-6,36);
+  const m=new Mission(port);
+  for(const p of m.convoy.path)walkTo(p.x,p.z);
+  walkTo(6,-36);walkTo(0,-36);
+  assert.ok(port.atExit(player.position) && !m.won(player.position));
+});
+check('escort waits, advances, saves and resumes at each mooring before extraction',()=>{
+  let m=new Mission(port);
+  const start=m.convoy.position.clone(),end=v(0,0,-36);
+  m.update(.5,port.spawn,true);
+  assert.equal(m.completed.length,0);
+  assert.ok(m.update(.1,start,true));
+  m.update(.2,start,false);
+  const wait=m.convoy.position.clone();
+  m.update(10,end,false);
+  assert.ok(wait.equals(m.convoy.position) && !m.won(end));
+  for(let i=0;i<900&&!m.convoy.done;i++) {
+    const saved=m.update(.1,m.convoy.position,false);
+    if(saved) {
+      m=new Mission(port,{completed:m.completed});
+      assert.ok(m.convoy.position.equals(saved.position));
+    }
+  }
+  assert.equal(m.completed.length,4);
+  assert.ok(m.won(end) && !m.won(start));
+  assert.equal(m.convoy.progress,100);
+});
+check('all twelve birds have free space, ground and a clear pickup path',()=>{
+  for(const map of [world,hotel,roof,port]){
+    assert.equal(map.folds.items.length,3);
+    for(const item of map.folds.items) {
+      const p=item.root.position;
+      assert.ok(clearPosition(map,p,.4),map.id+' '+p.toArray());
+      assert.ok(map.folds.nearby(map,p)===item,'unreachable '+map.id+' '+p.toArray());
+      assert.ok(!map.folds.nearby(map,p.clone().setY(p.y+3)));
+    }
+  }
+});
+check('harbor reflection reuses the target, skips low quality, restores rendering and disposes',()=>{
+  const eye=new THREE.PerspectiveCamera(78,1.6,.03,180);
+  eye.position.set(-15,1.66,21);
+  let rendered=0,mirror,disposed=false;
+  const previous={},renderer={
+    current:previous,getRenderTarget(){return this.current;},
+    setRenderTarget(t){this.current=t;},
+    render(backdrop,camera){
+      assert.ok(!backdrop.getObjectByName('courier'));
+      assert.ok(backdrop.getObjectByName('port-authority'));
+      assert.ok(Math.abs(camera.position.y+4.58)<.001);
+      rendered++;
+      mirror=this.current;
+    }
+  };
+  port.reflect(renderer,eye,'low');
+  assert.equal(rendered,0);
+  port.reflect(renderer,eye,'auto');port.reflect(renderer,eye,'auto');
+  assert.equal(rendered,1);
+  assert.equal(renderer.current,previous);
+  mirror.addEventListener('dispose',()=>{disposed=true;});
+  eye.position.x+=1;port.update(.1);
+  renderer.render=()=>{throw Error('interrupted');};
+  assert.throws(()=>port.reflect(renderer,eye,'auto'),/interrupted/);
+  assert.equal(renderer.current,previous);
+  port.disposeReflection();
+  assert.equal(disposed,true);
+});
+check('harbor patrols walk before contact and remain on the pier',()=>{
+  reset(0,0,36);
+  const e=crew.enemies.find(g=>g.patrol);
+  const start=e.position.clone();
+  for(let i=0;i<270;i++)crew.update(1/60);
+  assert.ok(start.distanceTo(e.position)>.45);
+  for(const g of crew.enemies)assert.ok(clearPosition(port,g.position));
+  crew.dispose();port.dispose();assert.equal(portScene.children.length,0);
+});
 console.log(`${count} regression checks passed.`);

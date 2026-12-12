@@ -353,11 +353,11 @@ h1 em { font-style:normal; color:var(--action); }
 #start-button .button-copy { font-size:16px; font-weight:700; letter-spacing:.15em; }
 .chapter-head { color:#c0c7d0; font:12px var(--mono); letter-spacing:.15em; margin-bottom:12px; }
 #record { white-space:pre; font-size:11px; }
-#map-select { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; }
+#map-select { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
 #map-select button {
   position:relative;
   display:flex;
-  gap:clamp(15px,1.6vw,40px);
+  gap:clamp(8px,1vw,24px);
   align-items:center;
   min-height:clamp(74px,11vh,132px);
   padding:12px 2vw;
@@ -1095,7 +1095,7 @@ kbd { display:inline-block; min-width:58px; padding:4px; border:1px solid #818d9
   .utilities { gap:4px; }
   .utilities label { padding-left:6px; }
   .menu-kicker { font-size:9px; letter-spacing:.1em; }
-  #map-select { grid-template-columns:1fr; gap:6px; }
+  #map-select { grid-template-columns:1fr 1fr; gap:6px; }
   #map-select button { min-height:54px; padding:6px 12px; font-size:14px; }
   #map-select small { margin:0 0 2px; }
   #map-select svg { width:54px; }
@@ -1166,4 +1166,30 @@ kbd { display:inline-block; min-width:58px; padding:4px; border:1px solid #818d9
   #showroom header { top:2vh; }
   .show-title { top:20vh; }
   #showroom footer { bottom:2vh; }
+}
+@media (min-width:701px) and (max-width:1180px) {
+  #map-select button { padding:9px;gap:8px; }
+  #map-select svg { width:34px; }
+  #map-select small { letter-spacing:0; font-size:9px; }
+}
+@media (max-width:700px) {
+  #map-select { grid-template-columns:1fr 1fr; }
+  #map-select svg { display:none; }
+}
+.pause-panel { max-height:94vh; overflow:auto; }
+.feel-controls {
+  display:grid; grid-template-columns:auto 1fr 4em; gap:16px;
+  align-items:center; margin:20px 0; color:#e4e5e9; font-size:13px;
+}
+#fold-record {color:#ffcb85;letter-spacing:.07em}
+#trim {font:inherit;color:#ffdbac;background:#19202b;border:1px solid #616570;padding:6px 10px}
+#fold-count {text-align:right;font:13px var(--mono);color:#ffcb85}
+#fold-clue {grid-column:1/-1;color:#e1c59e;line-height:1.45}
+@media (max-width:620px){#fold-record {font-size:11px;letter-spacing:0}.chapter-head{letter-spacing:0}}
+@media (max-height:690px){.pause-panel{max-height:94vh;overflow-y:auto}.pause-panel .feel-controls{margin:10px 0;gap:8px}}
+.feel-controls input { width:100%; min-width:60px; cursor:pointer; accent-color:var(--action); }
+.feel-controls output { font:13px var(--mono); text-align:right; color:#ffd2b6; }
+@media (max-height:640px) {
+  .pause-panel { padding:18px 28px; }
+  .pause-panel .panel-copy, .pause-controls { display:none; }
 }

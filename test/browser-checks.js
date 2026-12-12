@@ -1,6 +1,17 @@
 /* global __LOF */
 const qa = window.__LOF;
 const report = document.getElementById('verify-results');
+const shaderErrors=[];
+const runtimeErrors=[];
+window.addEventListener('error',event=>runtimeErrors.push(event.message));
+window.addEventListener('unhandledrejection',event=>runtimeErrors.push(String(event.reason)));
+const logError=console.error.bind(console);
+console.error=(...parts)=>{runtimeErrors.push(parts.join(' '));logError(...parts);};
+qa.renderer.debug.onShaderError=(gl,program,vs,fs)=>{
+  const message=gl.getProgramInfoLog(program)+' '+gl.getShaderInfoLog(vs)+' '+gl.getShaderInfoLog(fs);
+  shaderErrors.push(message);
+  report.textContent='FAIL '+message;
+};
 const originalLock = qa.requestLock.bind(qa);
 const originalDamage = qa.player.takeDamage.bind(qa.player);
 let coverDemoActive = false;
@@ -8,6 +19,7 @@ document.getElementById('verify-hide').onclick = (event) => { event.target.paren
 function requireQA(condition, label) { if (!condition) throw new Error(label); }
 function startQA(mapId = 'interior') {
   coverDemoActive = false;
+  qa.shoulder.enabled=false;
   qa.player.takeDamage = originalDamage;
   qa.requestLock = () => {};
   qa.debugNoAI = true;
@@ -23,6 +35,35 @@ for(const [id,frames] of [['drop',25],['insert',44]]) {
     qa.state='paused';
     qa.forceRender=true;
     report.textContent='Reload · '+id;
+  };
+}
+function dockQA(third){
+  startQA('harbor');
+  qa.debugTeleport(-6,0,32.6);
+  qa.debugLook(.14,-.04);
+  qa.shoulder.enabled=third;
+  framesQA(5);
+  qa.state='paused';qa.forceRender=true;
+}
+document.getElementById('verify-pier').onclick=()=>dockQA(false);
+document.getElementById('verify-shoulder').onclick=()=>dockQA(true);
+document.getElementById('verify-bird').onclick=()=>{
+  startQA('harbor');qa.debugTeleport(-15.7,0,25.7);qa.debugLook(.09,-.2);
+  framesQA(63);qa.state='paused';qa.forceRender=true;
+};
+document.getElementById('verify-water').onclick=()=>{
+  startQA('harbor');qa.debugTeleport(16.8,0,4);qa.debugLook(-1.05,-.26);
+  framesQA(52);qa.state='paused';qa.forceRender=true;
+};
+for(const which of ['runner','reload3']){
+  document.getElementById('verify-'+which).onclick=()=>{
+    dockQA(true);
+    qa.state='playing';
+    qa.debugTeleport(-6,0,32.9);qa.debugLook(.24,-.13);
+    if(which==='reload3'){qa.player.ammo=3;qa.player.startReload();}
+    else qa.input.keys.add('KeyC');
+    for(let i=0;i<40;i++){framesQA(1);qa.shoulder.view(qa,1/60);}
+    qa.state='paused';qa.forceRender=true;
   };
 }
 function counterFiringQA() {
@@ -349,6 +390,37 @@ document.getElementById('verify-run').onclick = async () => {
     qa.debugTeleport(24,6,-34); framesQA(60);
     requireQA(qa.state==='cleared' && qa.ui.endTitle.textContent==='SIGNAL SENT','relay exit');
     pass('observatory: lock, sync, retry, summit and extraction');
+    dockQA(true);
+    qa.shoulder.render(qa,1/60);
+    requireQA(qa.shoulder.runner.visual.visible,'courier rendered');
+    qa.state='playing';
+    qa.player.ammo=3;qa.player.startReload();
+    for(let i=0;i<84;i++){
+      framesQA(1);
+      if(i%5===0)qa.shoulder.render(qa,1/60);
+      requireQA(qa.shoulder.runner.visual.visible,'third-person reload '+i);
+    }
+    requireQA(qa.player.ammo===qa.player.magSize,'full reload');
+    requireQA(!shaderErrors.length,shaderErrors[0]);
+    requireQA(qa.shoulder.runner.gun.userData.magazine.visible,'reload pose restored');
+    const bird=qa.world.folds.items[0];
+    requireQA(bird.bird.children.length===3,'paper bird mesh');
+    const quality=qa.quality;
+    qa.quality='low';qa.shoulder.render(qa,1/60);
+    qa.quality=quality;qa.shoulder.render(qa,1/60);
+    pass('courier reload, birds, water and material shaders');
+    qa.debugTeleport(-6,0,29);qa.input.keys.add('KeyF');framesQA(4);
+    requireQA(qa.checkpoint?.completed.length===1,'beacon activation');
+    qa.input.clear();
+    qa.debugTeleport(0,0,-36);framesQA(2);
+    requireQA(qa.state==='playing','no early exit');
+    for(let i=0;i<1100 && !qa.mission.convoy.done;i++){
+      const p=qa.mission.convoy.position;
+      qa.debugTeleport(p.x,0,p.z);qa.updateMission(.08);
+    }
+    qa.debugTeleport(0,0,-36);framesQA(62);
+    requireQA(qa.ui.endTitle.textContent==='ALL ABOARD','ferry extraction');
+    pass('harbor: shoulder camera, escort checkpoints and ferry');
     pass(`offline audio: ${await lowAudioQA()}`);
     startQA('hotel'); qa.debugTeleport(0,0,48); qa.debugLook(0,-0.02);
     qa.player.takeDamage=()=>false;
@@ -361,6 +433,23 @@ document.getElementById('verify-run').onclick = async () => {
     times.sort((a, b) => a - b);
     qa.debugNoAI = true;
     pass(`render sample with AI: ${Math.round(1000 / times[60])} fps median`);
+    startQA('harbor');
+    qa.player.takeDamage=()=>false;
+    qa.shoulder.enabled=true;
+    qa.debugTeleport(-6,0,19);qa.debugLook(-.48,-.08);
+    qa.debugNoAI=false;
+    qa.enemies.alertAll(qa.player.position,'gunshot',14);
+    const samples=[];
+    for(let i=0;i<150;i++){
+      const start=performance.now();
+      await new Promise(requestAnimationFrame);
+      if(i>=30)samples.push(performance.now()-start);
+    }
+    samples.sort((a,b)=>a-b);
+    qa.debugNoAI=true;
+    pass(`Harbor third person with AI: ${Math.round(1000/samples[60])} fps median`);
+    requireQA(!shaderErrors.length,shaderErrors[0]);
+    requireQA(!runtimeErrors.length,runtimeErrors[0]);
     report.textContent += 'ALL BROWSER CHECKS PASSED';
   } catch (error) { report.textContent += `FAIL ${error.stack}`; console.error(error); }
 };

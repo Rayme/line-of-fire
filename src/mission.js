@@ -1,7 +1,13 @@
+import { Convoy } from './convoy.js';
 import { Vector3 } from 'three';
 
-export const chapters = ['interior','hotel','meridian'];
+export const chapters = ['interior','hotel','meridian','harbor'];
 export const missions = {
+  harbor: {
+    title:'潮汐港', english:'Low Tide', mode:'护送', code:'04', time:'05:38',
+    objective:'启动引航机，沿金色航线护送它穿过港区。', hint:'靠近按 F 启动，离队时它会等你。按 V 切换视角。',
+    task:'GUIDE THE PILOT', intro:'靠近左侧光圈按 F 启动引航机，保持在 5 米内。'
+  },
   interior: {
     title:'内区', english:'The Interior', mode:'清场', code:'01', time:'03:14',
     objective:'清除三层内区的全部守卫。', hint:'留意拐角的红光，沿东侧楼梯登上高架步道。',
@@ -38,6 +44,11 @@ export function bestTime(id,time) {
 
 // Independent chapter goals can be collected across multiple unassisted runs.
 const goals = {
+  harbor: [
+    ['赶上早班船', r=>r.time<=110],
+    ['平安靠岸', r=>!r.wounded],
+    ['静默引航', r=>!r.shots]
+  ],
   interior: [
     ['全身而退', r => !r.wounded],
     ['不换弹', r => !r.reloads],
@@ -81,7 +92,10 @@ export class Mission {
       s.progress = this.completed.includes(s.key) ? 1 : 0;
       s.material.color.setHex(s.progress ? 0x74ffd4 : s.color);
     }
-    this.refresh();
+    if(world.objective==='escort') {
+      this.convoy=new Convoy(world,this.completed,this.exit);
+      this.targets=this.convoy.targets;
+    } else this.refresh();
   }
 
   refresh() {
@@ -90,6 +104,7 @@ export class Mission {
   }
 
   update(dt,position,holding) {
+    if(this.convoy) return this.convoy.update(dt,position,holding);
     if (this.world.id==='hotel') {
       for(const [index,x,y,z] of [[1,12,3,6],[2,-12,6,-38]]) {
         if (this.completed.length===index-1 && Math.abs(position.y-y)<.08 &&
@@ -113,6 +128,7 @@ export class Mission {
   }
 
   won(position) {
+    if(this.convoy) return this.convoy.done && this.world.atExit(position);
     return (this.world.objective!=='relay' || this.completed.length===3) && this.world.atExit(position);
   }
 }

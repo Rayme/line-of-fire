@@ -1,7 +1,7 @@
 import { Gait } from './gait.js';
 import * as THREE from 'three';
 import { findCover, clearPosition, clearRoute } from './tactics.js';
-import { solveArm } from './character-rig.js';
+import { poseArm } from './character-rig.js';
 import { enemyPeekOffset, sweepFraction } from './peek.js';
 import { createKit, invisibleHitMaterial } from './guards/kit.js';
 import { DistantCast } from './guards/distance.js';
@@ -244,7 +244,7 @@ export class Enemy {
     this.radius = 0.3;
     this.height = 1.8;
     this.yaw = spec.heading;
-    this.baseHeading = spec.heading;
+    this.baseHeading = this.searchHeading = spec.heading;
     this.time = Math.random() * 10;
 
     this.alerted = false;
@@ -294,6 +294,9 @@ export class Enemy {
     this.lean = 0;
     this.moveSpeed = 0;
     this.gait = new Gait(this.position);
+    this.patrol=spec.patrol?.map(([x,z])=>V(x,spec.floor,z));
+    this.patrolIndex=1;
+    this.patrolWait=.8;
     this.pursuitPath = [];
     this.pursuitGoal = null;
     this.pursuitTimer = 0;
@@ -468,9 +471,20 @@ export class Enemy {
 
     if (!this.alerted) {
       this.state = 'guard';
-      this.yaw = dampAngle(this.yaw, this.baseHeading + Math.sin(this.time * 0.35) * 0.22, 1.4, dt);
-      this.root.rotation.y = this.yaw;
       this.moveSpeed = 0;
+      if(this.patrol && context.grace<=0 && !this.player.dead){
+        this.patrolWait-=dt;
+        if(this.patrolWait<=0){
+          const goal=this.patrol[this.patrolIndex];
+          this.baseHeading=yawToFace(goal.x-this.position.x,goal.z-this.position.z);
+          if(this.moveToward(goal,1.18,dt)||this.blockedTimer>.42){
+            this.patrolIndex=(this.patrolIndex+1)%this.patrol.length;
+            this.patrolWait=1.6;
+          }
+        }
+      }
+      this.yaw = dampAngle(this.yaw, this.baseHeading + Math.sin(this.time * 0.35) * 0.22, this.patrol?4:1.4, dt);
+      this.root.rotation.y = this.yaw;
       this.animateIdle(dt);
       this.aimGun(this.getSceneForwardPoint(2.4, 0.25));
       this.updateArms();
@@ -496,7 +510,9 @@ export class Enemy {
 
     const dx = this.lastKnown.x - this.position.x;
     const dz = this.lastKnown.z - this.position.z;
-    const targetYaw = yawToFace(dx, dz);
+    const scanning=this.state==='search' && !this.visiblePlayer && Math.hypot(dx,dz)<1.5;
+    const targetYaw = scanning ? this.searchHeading + Math.sin(this.time*2.2)*.82 : yawToFace(dx,dz);
+    if(!scanning) this.searchHeading=this.yaw;
     this.updateMovement(dt);
     // Evaluate fire permission using this frame's facing, crouch and raised
     // weapon, not the previous frame's lowered/hidden pose.
@@ -625,7 +641,7 @@ export class Enemy {
 
   animateIdle(dt) {
     const breathing = Math.sin(this.time * 1.8) * 0.006;
-    this.visual.position.y = breathing + this.flinch * 0.02;
+    this.visual.position.y = this.flinch * 0.02;
     this.visual.rotation.z = this.flinch * 0.08 + Math.sin(this.time * 0.8) * 0.004;
     if (this.flinch > 0.01) {
       this.visual.rotation.x = -this.flinch * 0.12;
@@ -657,7 +673,7 @@ export class Enemy {
     const raised = this.alerted && !this.player.dead && !this.coverBlocksFire() &&
       (this.state === 'aim' || this.state === 'burst') ? 1 : 0;
     this.weaponRaise += (raised - this.weaponRaise) * (1 - Math.exp(-16 * dt));
-    const low=this.alerted?V(.16,1.08,-.27):V(.34,.84,-.09);
+    const low=this.alerted?V(.16,1.085,-.30):V(.304,.827,-.149);
     this.gun.position.lerpVectors(low,V(.07,1.37,-.35),this.weaponRaise);
     this.gun.position.x=THREE.MathUtils.lerp(low.x,.07,THREE.MathUtils.smoothstep(this.weaponRaise,.15,.65));
     this.gun.position.y=THREE.MathUtils.lerp(low.y,1.37,THREE.MathUtils.smoothstep(this.weaponRaise,0,.8));
@@ -666,7 +682,8 @@ export class Enemy {
     this.gun.position.x+=peek*0.015;
     this.gun.position.z-=Math.abs(peek)*0.01;
     this.gait.update(this,dt,amount);
-    this.gun.position.z+=this.gait.arm*.049*(1-this.weaponRaise);
+    this.leanPivot.position.y+=breathing;
+    this.gun.position.z+=this.gait.arm*.081*(1-this.weaponRaise);
     this.gunReadyPosition=this.gun.position.clone();
     // A style may add its own pose adjustments (coat panels, hat tilt, ...).
     if (this.stylePose) this.stylePose(this);
@@ -676,7 +693,7 @@ export class Enemy {
     const support=THREE.MathUtils.smoothstep(this.weaponRaise,0.12,0.75);
     for (const arm of this.arms) {
       const grip=this.upperBody.worldToLocal(this.gun.localToWorld(this.gun.userData.grips[arm.side<0?0:1].clone()));
-      const relaxed=V(arm.side*.321,.79+.028*Math.abs(this.gait.arm),-.025-this.gait.arm*.151);
+      const relaxed=V(arm.side*.297,.795+.055*Math.abs(this.gait.arm),-.105-this.gait.arm*.164);
       const target=grip.clone();
       if(arm.side<0) {
         // Bring the support hand forward before it crosses the waist.
@@ -687,8 +704,7 @@ export class Enemy {
       }
       const freeRotation=new THREE.Quaternion().setFromEuler(new THREE.Euler(-.06,0,arm.side*.08));
       const rotation=arm.side>0?this.gun.quaternion:freeRotation.slerp(this.gun.quaternion,support);
-      // Elbows remain outboard and forward of the jacket as hands come up.
-      solveArm(arm,target,V(arm.side*2,-.45,-.65),rotation);
+      poseArm(arm,target,rotation,support);
     }
     this.root.updateMatrixWorld(true);
   }
@@ -838,6 +854,13 @@ export class Enemy {
           return;
         }
       }
+      // Preserve the outgoing direction through the first stride. Picking
+      // a random side here could immediately send the actor back into the
+      // same corner, outside the navigation graph.
+      if(this.cover.lean) {
+        this.strafeDir=Math.sign(this.cover.lean);
+        this.strafeTimer=1.36;
+      }
       this.abandonCover();
     } else {
       // Local movement resumes in recover, so a blocked pistol cannot freeze
@@ -846,7 +869,7 @@ export class Enemy {
     }
   }
 
-  pursue(dt) {
+  pursue(dt,speed=this.elite?2.7:2.3) {
     this.pursuitTimer -= dt;
     if (this.pursuitTimer <= 0 || !this.pursuitGoal || this.pursuitGoal.distanceTo(this.lastKnown) > 1.2) {
       this.pursuitGoal = this.lastKnown.clone();
@@ -854,7 +877,7 @@ export class Enemy {
       this.pursuitTimer = 0.8;
     }
     const point = this.pursuitPath[0];
-    if (point && this.moveToward(point,this.elite?2.7:2.3,dt)) this.pursuitPath.shift();
+    if (point && this.moveToward(point,speed,dt)) this.pursuitPath.shift();
   }
 
   updateMovement(dt) {
@@ -879,7 +902,13 @@ export class Enemy {
     if (!this.cover && this.coverDecisionTimer <= 0 && this.state !== 'burst' && this.hasVisualMemory) {
       this.coverDecisionTimer = 1.5 + Math.random() * 0.5;
       for(const [box,until] of this.rejectedCover) if(until<=this.time) this.rejectedCover.delete(box);
-      this.cover = findCover(this.world, this.position, this.lastKnownHead, this.zone, this.radius,this.rejectedCover);
+      // Reserve occupied hiding places, releasing them as soon as a guard
+      // moves on. Reservations never share a player's hidden location.
+      const excluded=new Set(this.rejectedCover.keys());
+      for(const ally of this.manager?.enemies||[]) {
+        if(ally!==this && !ally.neutralized && ally.cover?.box) excluded.add(ally.cover.box);
+      }
+      this.cover = findCover(this.world, this.position, this.lastKnownHead, this.zone, this.radius,excluded);
       if (this.cover) {
         this.peekAdjustments=0; this.coverStallTime=0; this.fireBlockedSince=null;
         this.coverPhase = 'moving'; this.coverPath = this.cover.path.map(p => p.clone());
@@ -921,7 +950,10 @@ export class Enemy {
       return;
     }
     if (!this.visiblePlayer && this.state === 'search') {
-      if (this.position.distanceTo(this.lastKnown) > 1.3) this.moveToward(this.lastKnown, 1.15, dt);
+      if(distance>1.3){
+        if(this.world.navigationNodes?.length) this.pursue(dt,1.15);
+        else this.moveToward(this.lastKnown,1.15,dt);
+      }
       return;
     }
     if(this.aggression && this.visiblePlayer && distance>5 && this.state!=='burst' && this.bodyHits===0) {

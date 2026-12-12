@@ -1,3 +1,7 @@
+import { Folds } from './folds.js';
+import { finishScene } from './surfaces.js';
+import { downlights } from './lighting.js';
+import { buildHarbor } from './harbor.js';
 import { vault } from './vault.js';
 import * as THREE from 'three';
 import { buildObservatory } from './observatory.js';
@@ -100,12 +104,20 @@ export class World {
     this.staticMeshes = [];
     this.staticLines = [];
     this.contactBoxes = [];
-    if (mapId === 'hotel') buildHotel(this);
+    if (mapId === 'harbor') buildHarbor(this);
+    else if (mapId === 'hotel') buildHotel(this);
     else if (mapId === 'meridian') buildObservatory(this);
     else this.build();
+    if(mapId==='hotel'||mapId==='interior'){
+      const lamps=this.staticMeshes.filter(m=>m.material===this.materials.light && m.position.y>2)
+        .map(({position:p})=>[p.x,p.y,p.z]);
+      downlights(this,lamps,mapId==='hotel');
+    }
     this.collecting = false;
     this.buildContactShadows();
     this.batchStatic();
+    finishScene(this);
+    this.folds=new Folds(this);
     // Use only opaque, axis-aligned architectural faces for conservative culling.
     this.occluders = this.colliders.filter(c => c.bullet && !c.rotated &&
       c.maxY - c.minY >= 2.5 && Math.max(c.maxX - c.minX, c.maxZ - c.minZ) >= 3);
@@ -722,6 +734,8 @@ export class World {
   update(dt) {
     this.time += dt;
     this.animateScene?.(this.time);
+    this.folds.animate(this.time);
+    this.drift?.(this.time);
     if (this.dust) this.dust.rotation.y += dt * 0.0035;
   }
 
@@ -898,6 +912,7 @@ export class World {
   }
 
   dispose() {
+    this.disposeReflection?.();
     const geometries=new Set(), materials=new Set(), textures=new Set();
     for(const object of this.sceneObjects) {
       object.traverse(child=> {

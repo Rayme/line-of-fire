@@ -20,6 +20,15 @@ export function solveArm(arm, target, pole, handRotation) {
   arm.wrist.quaternion.copy(foreRotation).invert().multiply(handRotation);
 }
 
+// Move the shoulder blade forward with the reaching hand. The pole rotates
+// down as the arm lifts, so the elbows don't flare at chest height.
+export function poseArm(arm,target,rotation,reach) {
+  const s=arm.side;
+  arm.shoulder.position.set(s*(.268-.004*reach),1.388-.018*(1-reach),-.091*reach);
+  const pole=new THREE.Vector3(s*(1.08+.52*reach),-.41-1.41*reach,.12-.64*reach);
+  solveArm(arm,target,pole,rotation);
+}
+
 export function chestGeometry() {
   // A narrow waist and broader chest leave space for arms beside the body.
   const geometry=new THREE.BoxGeometry(1,1,1);

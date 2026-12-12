@@ -56,10 +56,28 @@ export class UI {
   }
 
   bind(handlers) {
+    for(const [name,min,max,initial] of [['sensitivity',25,200,100],['motion',0,100,70]]) {
+      const slider=$(name), key='lof.controls.'+name;
+      let stored;
+      try { stored=localStorage.getItem(key); } catch { /* session only */ }
+      const apply=raw=>{
+        const n=Number(raw);
+        const value=raw!=null && Number.isFinite(n) ? Math.max(min,Math.min(max,n)) : initial;
+        slider.value=String(value);
+        $(name+'-value').textContent=value+'%';
+        handlers.adjust(name,value/100);
+      };
+      apply(stored);
+      slider.addEventListener('input',()=>apply(slider.value));
+      slider.addEventListener('change',()=>{
+        try { localStorage.setItem(key,slider.value); } catch { /* session only */ }
+      });
+    }
     this.startButton.addEventListener('click', () => handlers.start());
     for (const button of this.menu.querySelectorAll('[data-map]')) {
       button.addEventListener('click', () => handlers.map(button.dataset.map));
     }
+    $('trim').addEventListener('change',event=>handlers.trim(event.target.value));
     $('quality').addEventListener('change', event => handlers.quality(event.target.value));
     $('help-toggle').addEventListener('click', () => $('help').showModal());
     $('checkpoint-button').addEventListener('click', handlers.retry);
@@ -117,6 +135,10 @@ export class UI {
         : reason === 'body'
           ? '他们按顺序开枪：躯干，躯干，然后头部。'
           : '别在原地停留。';
+    if(victory && this.mission==='escort') {
+      this.endTitle.textContent='ALL ABOARD';
+      this.endCopy.textContent='引航机已靠岸。你乘上了离港的第一班渡轮。';
+    }
     if (victory && this.mission === 'relay') {
       this.endTitle.textContent = 'SIGNAL SENT';
       this.endCopy.textContent = '三处信号已同步。你赶在天亮前离开了天文台。';
@@ -156,6 +178,22 @@ export class UI {
     this.introCard.classList.add('show');
   }
 
+  setFolds(options,trim,reward,count,clue) {
+    const select=$('trim');
+    select.replaceChildren();
+    for(const {id,name,locked} of options){
+      const opt=document.createElement('option');
+      opt.value=id;
+      opt.textContent=name+(locked?' · 未解锁':'');
+      opt.disabled=locked;
+      select.appendChild(opt);
+    }
+    select.value=trim;
+    $('fold-record').textContent='纸鹤 '+count+' / 3  ·  '+(clue?'集齐解锁':'已解锁')+reward;
+    $('fold-count').textContent=count+' / 3';
+    $('fold-clue').textContent=clue?'纸鹤线索  ·  '+clue+'，靠近即可拾取。':'本章纸鹤已集齐，已解锁「'+reward+'」。';
+  }
+
   setEnemyCount(count) {
     const display = String(Math.max(0, count)).padStart(2, '0');
     if (this.enemyCount.textContent !== display) this.enemyCount.textContent = display;
@@ -171,7 +209,7 @@ export class UI {
     $('mission-label').textContent = 'CASE ' + m.code + ' // ' + m.english.toUpperCase();
     $('mission-title').textContent = m.task;
     $('exit-guidance').classList.toggle('hidden', this.mission === 'eliminate');
-    $('bearings').classList.toggle('hidden', this.mission !== 'relay');
+    $('bearings').classList.toggle('hidden', this.mission !== 'relay' && this.mission !== 'escort');
     $('link-hint').classList.add('hidden');
     $('case-label').textContent = 'CH. ' + m.code + '   /   ' + m.english.toUpperCase() + '    —    ' + m.time;
     $('case-name').textContent = m.title;
@@ -192,22 +230,7 @@ export class UI {
     this.setEnemyCount(total);
   }
 
-  guidance(mission, player, time) {
-    const clock = $('run-clock');
-    const now = formatTime(time);
-    if (clock.textContent !== now) clock.textContent = now;
-    if (this.mission === 'escape') {
-      this.setExitDistance(mission.world.exitDistance(player.position));
-      return;
-    }
-    if (this.mission !== 'relay') return;
-    const n = mission.completed.length;
-    const task = ['同步 A 和 B','同步另一翼','登顶同步 C','前往升降梯'][n];
-    const label = task + '   /   ' + n + ' · 3';
-    if ($('mission-title').textContent !== label) {
-      $('mission-title').textContent = label;
-      $('exit-guidance').textContent = n < 3 ? '光圈内按住 F · 离开保留进度' : '抵达顶层东侧出口';
-    }
+  bearings(mission,player) {
     for (let i=0; i<2; i++) {
       const el = $('bearings').children[i], t = mission.targets[i];
       el.hidden = !t;
@@ -220,6 +243,36 @@ export class UI {
         (t.position.y > y+.44 ? ' 上层' : '');
       if (el.textContent !== text) { el.textContent = text; el.dataset.key = t.key; }
     }
+  }
+
+  guidance(mission, player, time) {
+    const clock = $('run-clock');
+    const now = formatTime(time);
+    if (clock.textContent !== now) clock.textContent = now;
+    if (this.mission === 'escape') {
+      this.setExitDistance(mission.world.exitDistance(player.position));
+      return;
+    }
+    if(mission.convoy){
+      const c=mission.convoy;
+      const started=mission.completed.length>0;
+      const task=c.done?'登上渡轮':!started?'启动引航机':'护送引航机  /  '+c.progress+'%';
+      const hint=c.done?'前往绿色渡口':!started?'靠近金色光圈，按 F 启动':c.following?
+        '正在引航   ·   跟随青色光圈':'引航机等待中   ·   返回 4.5 米内';
+      if($('mission-title').textContent!==task) $('mission-title').textContent=task;
+      if($('exit-guidance').textContent!==hint) $('exit-guidance').textContent=hint;
+      this.bearings(mission,player);
+      return;
+    }
+    if (this.mission !== 'relay') return;
+    const n = mission.completed.length;
+    const task = ['同步 A 和 B','同步另一翼','登顶同步 C','前往升降梯'][n];
+    const label = task + '   /   ' + n + ' · 3';
+    if ($('mission-title').textContent !== label) {
+      $('mission-title').textContent = label;
+      $('exit-guidance').textContent = n < 3 ? '光圈内按住 F · 离开保留进度' : '抵达顶层东侧出口';
+    }
+    this.bearings(mission,player);
     const prompt = $('link-hint'), s = mission.near;
     prompt.classList.toggle('hidden', !s);
     if (!s) return;
