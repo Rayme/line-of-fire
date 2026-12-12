@@ -42,6 +42,7 @@ export function mergeParts(parts) {
 // Hitboxes are never drawn and never write depth; bullets raycast them.
 export const invisibleHitMaterial = new THREE.MeshBasicMaterial({
   transparent: true,
+  visible: false,
   opacity: 0,
   depthWrite: false,
   colorWrite: false,

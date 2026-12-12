@@ -1,4 +1,6 @@
+import { vault } from './vault.js';
 import * as THREE from 'three';
+import { buildObservatory } from './observatory.js';
 import { buildHotel } from './hotel.js';
 import { clearPosition, clearRoute } from './tactics.js';
 
@@ -33,7 +35,7 @@ function mergeBaked(meshes) {
   }
   const merged = new THREE.BufferGeometry();
   for (const name of names) {
-    const size = parts[0].attributes[name].itemSize;
+    const size = parts.find(p => p.attributes[name]).attributes[name].itemSize;
     const array = new Float32Array(vertexCount * size);
     let offset = 0;
     for (const part of parts) {
@@ -99,10 +101,14 @@ export class World {
     this.staticLines = [];
     this.contactBoxes = [];
     if (mapId === 'hotel') buildHotel(this);
+    else if (mapId === 'meridian') buildObservatory(this);
     else this.build();
     this.collecting = false;
     this.buildContactShadows();
     this.batchStatic();
+    // Use only opaque, axis-aligned architectural faces for conservative culling.
+    this.occluders = this.colliders.filter(c => c.bullet && !c.rotated &&
+      c.maxY - c.minY >= 2.5 && Math.max(c.maxX - c.minX, c.maxZ - c.minZ) >= 3);
     this.sceneObjects = scene.children.filter(object => !previousObjects.has(object));
     this.root.name = mapId;
     this.scene.updateMatrixWorld(true);
@@ -222,7 +228,7 @@ export class World {
       const sin = Math.abs(Math.sin(rotationY));
       const hw = (w * cos + d * sin) / 2;
       const hd = (w * sin + d * cos) / 2;
-      this.addCollider(x - hw, x + hw, y, y + h, z - hd, z + hd, bullet, mesh, name);
+      this.addCollider(x - hw, x + hw, y, y + h, z - hd, z + hd, bullet, mesh, name).rotated = !!rotationY;
     }
 
     return mesh;
@@ -352,9 +358,8 @@ export class World {
    * Merge everything collected during construction: one mesh per material (and
    * shadow flag) plus one LineSegments per edge material. The original box
    * meshes stay in the graph with `visible = false`, so bullets still raycast
-   * the exact box that was hit and decals still clip to that box's own faces;
-   * they are never drawn. `Raycaster` ignores `visible`, and matrix updates
-   * ignore it too, so their world matrices stay current.
+   * the exact box that was hit. Freeze those transforms at bake time and
+   * discard purely decorative source meshes once their geometry is merged.
    */
   batchStatic() {
     const meshes = this.staticMeshes;
@@ -407,7 +412,16 @@ export class World {
       this.root.add(batch);
     }
 
-    for (const mesh of meshes) mesh.visible = false;
+    const proxies = new Set(this.bulletMeshes);
+    for (const mesh of meshes) {
+      if (!proxies.has(mesh)) {
+        mesh.removeFromParent();
+        mesh.geometry.dispose();
+        continue;
+      }
+      mesh.visible = false;
+      mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false;
+    }
   }
 
   addRailing(x, z, w, d, baseY, { height = 1.0, axis = 'x', gapEvery = 2.2 } = {}) {
@@ -584,6 +598,20 @@ export class World {
     cover('reception-bench', 8, 20.5, 4, 0.8, 0, 0.7);
     wall('entry-door', 0, 23.5, 3, 0.16, 0, 2.8);
     this.addAccent(0, 2.5, 23.39, 2.7, 0.035, 0.025);
+    // Recessed reception portal with an inset ribbed desk and light guides.
+    for (const side of [-1,1]) {
+      this.addAccent(side*3.22,1.9,14.29,.42,3.8,.07,'pillar');
+      this.addAccent(side*3.1,1.55,14.34,.032,3.1,.027,'red');
+      this.addAccent(side*2.62,.017,19,.04,.02,9,'light');
+      for(let i=0;i<12;i++) {
+        const h=3.6-.13*i;
+        this.addAccent(side*(3.71+i*.23),h/2,14.29,.11,h,.065,'rail');
+      }
+    }
+    for(let i=0;i<26;i++) this.addAccent(-9+i*.16,.56,18.58,.065,1.06,.068,'pillar');
+    this.addAccent(-7,1.175,18,4.27,.04,1.16,'rail');
+    this.addAccent(-7,.17,18.62,4,.024,.01,'red');
+    this.addAccent(8,.69,20.5,4,.06,.8,'crateWarm');
 
     // Two side routes have doorways offset from the internal room doors.
     for (const x of [-5, 5]) {
@@ -605,7 +633,6 @@ export class World {
 
     // Lobby sight breaker: players pass on either side, then choose a route.
     wall('lobby-baffle', 0, 7, 3.4, 0.65, 0, 3.1);
-    this.addAccent(0, 1.5, 7.34, 0.04, 2.3, 0.025);
     cover('lobby-cover', -2.9, -3.5, 1.3, 1.2);
     cover('archive-desk', -12.5, 5, 4, 0.8);
     crate(-17, 9, 0, 2.1);
@@ -648,6 +675,7 @@ export class World {
     cover('east-gallery-cover', 17.5, -12.7, 0.65, 2.7, 3);
     cover('catwalk-cover', 16, -22.6, 3.6, 0.65, 6, 1.22);
 
+    vault(this);
     // Ceiling beams and a few local lights keep the line-art readable indoors.
     for (const z of [-16, -4, 8, 20]) {
       this.addBox({ x: 0, z, y: 8.95, w: 39, d: 0.22, h: 0.45, material: 'rail', edge: 'edgeDim', collide: false, bullet: false, shadow: false });
@@ -684,16 +712,35 @@ export class World {
     this.scene.fog = new THREE.FogExp2(0x111820, 0.008);
     this.scene.background = new THREE.Color(0x111820);
 
-    this.addSign('RECEPTION', '01 / PRIVATE FLOOR', new THREE.Vector3(0, 3.25, 14.28), [4.8, 0.8]);
+    this.addSign('RECEPTION', '01 / PRIVATE FLOOR', new THREE.Vector3(0, 3.25, 14.39), [4.8, 0.8]);
     this.addSign('ARCHIVE', '02 / WEST WING', new THREE.Vector3(-4.73, 3.15, 4), [2.6, 0.65], Math.PI / 2);
     this.addSign('SERVICE', '03 / EAST WING', new THREE.Vector3(4.73, 3.15, 4), [2.6, 0.65], -Math.PI / 2);
-    this.addSign('GALLERY', '+03 / UPPER ACCESS', new THREE.Vector3(0, 4.2, -23.58), [6, 1.5]);
-    this.addSign('CONTROL', '+06 / CATWALK', new THREE.Vector3(16, 7.6, -23.58), [4, 1]);
+    this.addSign('GALLERY', '+03 / UPPER ACCESS', new THREE.Vector3(0, 4.2, -23.32), [6, 1.5]);
+    this.addSign('CONTROL', '+06 / CATWALK', new THREE.Vector3(16, 7.6, -23.32), [4, 1]);
     this.addBodyOutline(-2.5, 10.5, 0.32);
   }
   update(dt) {
     this.time += dt;
+    this.animateScene?.(this.time);
     if (this.dust) this.dust.rotation.y += dt * 0.0035;
+  }
+
+  // The entire actor box must project inside ONE intervening wall. Both
+  // near and far depths are tested, so doorways and partial peeks stay visible.
+  occluded(eye, p, radius) {
+    for (const c of this.occluders || []) {
+      const alongX = c.maxX - c.minX < c.maxZ - c.minZ;
+      const depth = alongX ? p.x - eye.x : p.z - eye.z;
+      const wall = alongX ? (c.minX + c.maxX) / 2 - eye.x : (c.minZ + c.maxZ) / 2 - eye.z;
+      if (depth * wall <= 0 || Math.abs(wall) >= Math.abs(depth) - radius) continue;
+      const origin = alongX ? eye.z : eye.x;
+      const offset = (alongX ? p.z : p.x) - origin;
+      const lo = alongX ? c.minZ : c.minX, hi = alongX ? c.maxZ : c.maxX;
+      const inside = t => origin + (offset - radius) * t > lo && origin + (offset + radius) * t < hi &&
+        eye.y + (p.y - .5 - eye.y) * t > c.minY && eye.y + (p.y + 2.4 - eye.y) * t < c.maxY;
+      if (inside(wall / (depth - radius)) && inside(wall / (depth + radius))) return true;
+    }
+    return false;
   }
 
   // ---- collision queries ----
@@ -854,6 +901,7 @@ export class World {
     const geometries=new Set(), materials=new Set(), textures=new Set();
     for(const object of this.sceneObjects) {
       object.traverse(child=> {
+        if (child.isInstancedMesh) child.dispose();
         if(child.geometry) geometries.add(child.geometry);
         if(child.material) for(const material of Array.isArray(child.material)?child.material:[child.material]) materials.add(material);
         if(child.isLight) child.dispose?.();

@@ -1,3 +1,4 @@
+import { missions, chapters, formatTime, bestTime, badges } from './mission.js';
 const $ = (id) => document.getElementById(id);
 
 export class UI {
@@ -56,7 +57,13 @@ export class UI {
 
   bind(handlers) {
     this.startButton.addEventListener('click', () => handlers.start());
-    $('map-select').addEventListener('change', event => handlers.map(event.target.value));
+    for (const button of this.menu.querySelectorAll('[data-map]')) {
+      button.addEventListener('click', () => handlers.map(button.dataset.map));
+    }
+    $('quality').addEventListener('change', event => handlers.quality(event.target.value));
+    $('help-toggle').addEventListener('click', () => $('help').showModal());
+    $('checkpoint-button').addEventListener('click', handlers.retry);
+    $('next-button').addEventListener('click', handlers.next);
     this.resumeButton.addEventListener('click', () => handlers.resume());
     this.pauseRestartButton.addEventListener('click', () => handlers.restart());
     this.pauseMenuButton.addEventListener('click', () => handlers.menu());
@@ -98,7 +105,7 @@ export class UI {
     this.pause.classList.add('hidden');
   }
 
-  showEnd({ victory, reason, stats }) {
+  showEnd({ victory, reason, stats, retry, assisted, best, awards }) {
     this.end.classList.remove('hidden', 'victory', 'death');
     this.end.classList.add(victory ? 'victory' : 'death');
     this.endTitle.textContent = victory ? this.mission === 'escape' ? 'EXTRACTED' : 'FLOOR CLEARED' : 'YOU WERE HIT';
@@ -110,6 +117,18 @@ export class UI {
         : reason === 'body'
           ? '他们按顺序开枪：躯干，躯干，然后头部。'
           : '别在原地停留。';
+    if (victory && this.mission === 'relay') {
+      this.endTitle.textContent = 'SIGNAL SENT';
+      this.endCopy.textContent = '三处信号已同步。你赶在天亮前离开了天文台。';
+    }
+    if (victory && assisted) this.endCopy.textContent += ' 检查点续关，本局不计纪录。';
+    else if (victory && best) this.endCopy.textContent += ' 个人最佳 ' + formatTime(best);
+    $('checkpoint-button').classList.toggle('hidden', victory || !retry);
+    const next = chapters[chapters.indexOf(this.map)+1];
+    $('next-button').classList.toggle('hidden', !victory || !next);
+    if (next) $('next-button').textContent = '下一章 · ' + missions[next].title + ' →';
+    const earned = awards.filter(b=>b.earned);
+    $('awards').textContent = earned.length ? '◆  ' + earned.map(b=>b.name).join('   /   ') : '';
     this.statTime.textContent = stats.time;
     this.statAccuracy.textContent = stats.accuracy;
     this.statHeadshots.textContent = stats.headshots;
@@ -143,22 +162,76 @@ export class UI {
   }
 
   setMission(world, total) {
-    const hotel = world.id === 'hotel';
     this.mission = world.objective;
-    $('map-select').value = world.id;
-    $('mission-label').textContent = hotel ? 'CASE 02 // HOTEL CORRIDORS' : 'CASE 01 // THE INTERIOR';
-    $('mission-title').textContent = hotel ? 'REACH THE SAFE EXIT' : 'CLEAR THE FLOOR';
-    $('exit-guidance').classList.toggle('hidden', !hotel);
-    $('mission-tagline').innerHTML = hotel ? '酒店回廊。只有一条出路。<br />沿红色地毯推进，抵达安全出口。' : '七个人。一把手枪。<br />他们出手之前，会先告诉你。';
-    this.startButton.querySelector('.button-copy').innerHTML = hotel ? '进入酒店<em>ENTER THE HOTEL</em>' : '进入内区<em>ENTER THE INTERIOR</em>';
-    $('briefing-objective').textContent = hotel ? '抵达安全出口即可获胜，无需清除所有敌人。' : '逐室推进，清除内区所有武装人员。';
-    this.menu.querySelector('.menu-kicker').innerHTML = hotel ? '<span></span> ONE MAN. ONE PISTOL. ONE WAY OUT.' : '<span></span> ONE MAN. ONE PISTOL. ONE FLOOR.';
-    this.menu.dataset.scene = hotel ? 'SCENE 02 / HOTEL / 03:27' : 'SCENE 01 / INTERIOR / 03:14';
-    this.introCard.querySelector('.intro-kicker').textContent = hotel ? `HOTEL // ${total} HOSTILES` : `THE INTERIOR // ${total} HOSTILES`;
-    this.introCard.querySelector('.intro-title').textContent = hotel ? 'FIND THE SAFE EXIT' : 'THEY SHOOT IN THREES';
-    this.introCard.querySelector('.intro-sub').innerHTML = hotel ? '沿红色地毯与楼梯前进。<br />活着抵达出口，不必清场。' : '两枪躯干，一枪头。<br />别停在原地。';
-    this.setEnemyCount(total); this.setExitDistance(world.exitDistance(world.spawn));
+    this.map = world.id;
+    const m = missions[this.map];
+    for (const button of this.menu.querySelectorAll('[data-map]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.map === this.map));
+    }
+    $('mission-label').textContent = 'CASE ' + m.code + ' // ' + m.english.toUpperCase();
+    $('mission-title').textContent = m.task;
+    $('exit-guidance').classList.toggle('hidden', this.mission === 'eliminate');
+    $('bearings').classList.toggle('hidden', this.mission !== 'relay');
+    $('link-hint').classList.add('hidden');
+    $('case-label').textContent = 'CH. ' + m.code + '   /   ' + m.english.toUpperCase() + '    —    ' + m.time;
+    $('case-name').textContent = m.title;
+    $('case-mode').textContent = m.mode + '   /   ' + total + ' 名守卫';
+    $('mission-tagline').textContent = m.objective + '\n' + m.hint;
+    $('challenges').replaceChildren();
+    for (const b of badges(this.map)) {
+      const mark = document.createElement('span');
+      mark.className = b.unlocked ? 'earned' : '';
+      mark.textContent = (b.unlocked ? '◆ ' : '◇ ') + b.name;
+      $('challenges').appendChild(mark);
+    }
+    const best = bestTime(this.map);
+    $('record').textContent = '个人最佳   ' + (best ? formatTime(best) : '– – : – –');
+    this.introCard.querySelector('.intro-kicker').textContent = m.english.toUpperCase() + ' // ' + total + ' HOSTILES';
+    this.introCard.querySelector('.intro-title').textContent = m.task;
+    this.introCard.querySelector('.intro-sub').textContent = m.intro;
+    this.setEnemyCount(total);
   }
+
+  guidance(mission, player, time) {
+    const clock = $('run-clock');
+    const now = formatTime(time);
+    if (clock.textContent !== now) clock.textContent = now;
+    if (this.mission === 'escape') {
+      this.setExitDistance(mission.world.exitDistance(player.position));
+      return;
+    }
+    if (this.mission !== 'relay') return;
+    const n = mission.completed.length;
+    const task = ['同步 A 和 B','同步另一翼','登顶同步 C','前往升降梯'][n];
+    const label = task + '   /   ' + n + ' · 3';
+    if ($('mission-title').textContent !== label) {
+      $('mission-title').textContent = label;
+      $('exit-guidance').textContent = n < 3 ? '光圈内按住 F · 离开保留进度' : '抵达顶层东侧出口';
+    }
+    for (let i=0; i<2; i++) {
+      const el = $('bearings').children[i], t = mission.targets[i];
+      el.hidden = !t;
+      if (!t) continue;
+      const {x,y,z} = player.position;
+      const dx = t.position.x-x, dz = t.position.z-z;
+      const angle = Math.atan2(dx,-dz) + player.yaw;
+      const arrow = '↑↗→↘↓↙←↖'[(Math.round(angle*4/Math.PI)%8+8)%8];
+      const text = arrow + ' ' + t.key + '  ' + Math.round(Math.hypot(dx,dz)) + 'm' +
+        (t.position.y > y+.44 ? ' 上层' : '');
+      if (el.textContent !== text) { el.textContent = text; el.dataset.key = t.key; }
+    }
+    const prompt = $('link-hint'), s = mission.near;
+    prompt.classList.toggle('hidden', !s);
+    if (!s) return;
+    const text = s.key + '  /  ' + (s.progress===1 ? '已同步' :
+      !mission.targets.includes(s) ? '请先同步 A 和 B' : '按住 F 同步  ' + Math.floor(s.progress*100) + '%');
+    if (prompt.firstElementChild.textContent !== text) {
+      prompt.firstElementChild.textContent = text;
+      prompt.lastElementChild.style.transform = 'scaleX('+s.progress+')';
+    }
+  }
+
+
 
   setExitDistance(distance) {
     const text = `安全出口 · 约 ${distance} M`;
@@ -186,14 +259,7 @@ export class UI {
   setAmmo(ammo, { reloading = false, progress = 0 } = {}) {
     if (ammo !== this.lastAmmo) {
       this.ammoCount.textContent = String(ammo).padStart(2, '0');
-      this.bulletRack.replaceChildren();
-      this.bullets = [];
-      for (let i = 0; i < 12; i++) {
-        const b = document.createElement('span');
-        b.className = `bullet${i < 12 - ammo ? ' spent' : ''}`;
-        this.bulletRack.appendChild(b);
-        this.bullets.push(b);
-      }
+      this.bullets.forEach((b,i) => b.classList.toggle('spent', i < 12-ammo));
       this.weaponBlock.classList.toggle('empty', ammo === 0);
       this.lastAmmo = ammo;
     }

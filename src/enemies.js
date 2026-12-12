@@ -1,8 +1,10 @@
+import { Gait } from './gait.js';
 import * as THREE from 'three';
 import { findCover, clearPosition, clearRoute } from './tactics.js';
 import { solveArm } from './character-rig.js';
 import { enemyPeekOffset, sweepFraction } from './peek.js';
 import { createKit, invisibleHitMaterial } from './guards/kit.js';
+import { DistantCast } from './guards/distance.js';
 import { pickGuardStyle } from './guards/index.js';
 import { buildSidearm } from './weapon-model.js';
 import { fitWeapon, sidearmVolumes } from './weapon-collision.js';
@@ -291,7 +293,7 @@ export class Enemy {
     this.weaponRaise = 0;
     this.lean = 0;
     this.moveSpeed = 0;
-    this.walkCycle = 0;
+    this.gait = new Gait(this.position);
     this.pursuitPath = [];
     this.pursuitGoal = null;
     this.pursuitTimer = 0;
@@ -365,7 +367,11 @@ export class Enemy {
     this.flashShown = false;
     this.muzzleLight = new THREE.PointLight(0xffc47d, 0, 6, 2);
     this.muzzleLight.position.copy(gun.userData.muzzle);
+    // A local marker drives the manager's shared light. No per-actor light
+    // enters the scene shader, even when several flashes overlap.
+    this.muzzleLight.visible = false;
     gun.add(this.muzzleLight);
+    this.updateMuzzleFlash();
 
     // ---- invisible hitboxes ----
     const addHit = (geo, part, x, y, z, parent = this.upperBody) => {
@@ -468,7 +474,6 @@ export class Enemy {
       this.animateIdle(dt);
       this.aimGun(this.getSceneForwardPoint(2.4, 0.25));
       this.updateArms();
-      this.root.updateMatrixWorld(true);
       this.updateLaser(0);
       return;
     }
@@ -660,37 +665,18 @@ export class Enemy {
     const peek=amount;
     this.gun.position.x+=peek*0.015;
     this.gun.position.z-=Math.abs(peek)*0.01;
+    this.gait.update(this,dt,amount);
+    this.gun.position.z+=this.gait.arm*.049*(1-this.weaponRaise);
     this.gunReadyPosition=this.gun.position.clone();
-    this.walkCycle += dt * this.moveSpeed * 5;
-    for (const leg of this.legs) {
-      const phase = this.walkCycle + (leg.side < 0 ? 0 : Math.PI);
-      const stride = Math.min(1, this.moveSpeed) * (1 - this.crouchT);
-      const footZ = Math.sin(phase) * 0.18 * stride;
-      const footY = 0.05 + Math.max(0, Math.cos(phase)) * 0.08 * stride;
-      leg.hip.position.set(leg.side*0.13+this.pelvis.position.x,
-        0.86-this.crouchT*0.62-Math.abs(amount)*0.03,0);
-      const ankle=V(leg.side*(0.13+Math.abs(amount)*0.09)+amount*0.08,footY,footZ);
-      const axis=ankle.clone().sub(leg.hip.position);
-      const distance=Math.min(0.819,axis.length()); axis.normalize();
-      const along=(0.42**2-0.4**2+distance**2)/(2*distance);
-      const bend=V(0,0,-1).addScaledVector(axis,axis.z).normalize();
-      const knee=leg.hip.position.clone().addScaledVector(axis,along)
-        .addScaledVector(bend,Math.sqrt(Math.max(0,0.42**2-along**2)));
-      leg.hip.quaternion.setFromUnitVectors(V(0,-1,0),knee.clone().sub(leg.hip.position).normalize());
-      const shin=new THREE.Quaternion().setFromUnitVectors(V(0,-1,0),ankle.clone().sub(knee).normalize());
-      leg.knee.quaternion.copy(leg.hip.quaternion).invert().multiply(shin);
-      leg.shoe.quaternion.copy(shin).invert();
-    }
     // A style may add its own pose adjustments (coat panels, hat tilt, ...).
     if (this.stylePose) this.stylePose(this);
   }
 
   updateArms() {
-    this.root.updateMatrixWorld(true);
     const support=THREE.MathUtils.smoothstep(this.weaponRaise,0.12,0.75);
     for (const arm of this.arms) {
       const grip=this.upperBody.worldToLocal(this.gun.localToWorld(this.gun.userData.grips[arm.side<0?0:1].clone()));
-      const relaxed=V(arm.side*.32,0.79,-.025);
+      const relaxed=V(arm.side*.321,.79+.028*Math.abs(this.gait.arm),-.025-this.gait.arm*.151);
       const target=grip.clone();
       if(arm.side<0) {
         // Bring the support hand forward before it crosses the waist.
@@ -717,7 +703,9 @@ export class Enemy {
     const dx = px - this.position.x;
     const dz = pz - this.position.z;
     const dist = Math.hypot(dx, dz);
-    if (dist > 52) {
+    const tuning=this.world.encounter;
+    const range=tuning ? (this.visiblePlayer ? tuning.track : tuning.acquire) : 52;
+    if (dist > range) {
       this.visiblePlayer = false;
       return;
     }
@@ -738,6 +726,10 @@ export class Enemy {
     this.visiblePlayer = canSeeHead || canSeeChest;
 
     if (this.visiblePlayer) {
+      // A sound alert may have already run down the timer before first sight.
+      if(tuning && this.state==='aim' && this.sinceSeen>1.15) {
+        this.aimTimer=Math.max(this.aimTimer,.75);
+      }
       this.rememberPlayer();
       if (!this.alerted) this.alert(this.player.position, 'visual');
     }
@@ -757,7 +749,9 @@ export class Enemy {
   canSuppress() {
     // Finish a short burst at the observed position, then search. Noise alone
     // cannot grant a visual memory or start endless fire through a partition.
-    return this.hasVisualMemory && this.sinceSeen <= 1.15;
+    if (!this.hasVisualMemory || this.sinceSeen > 1.15) return false;
+    const tuning=this.world.encounter;
+    return !tuning || this.position.distanceToSquared(this.player.position)<=tuning.track**2;
   }
 
   getAimPoint(part) {
@@ -950,14 +944,12 @@ export class Enemy {
   }
 
   getHeadSphere(target = new THREE.Sphere()) {
-    this.root.updateMatrixWorld(true);
     this.headHitbox.getWorldPosition(target.center);
     target.radius = 0.23;
     return target;
   }
 
   getChestPoint(target = new THREE.Vector3()) {
-    this.root.updateMatrixWorld(true);
     return this.chestHitbox.getWorldPosition(target);
   }
 
@@ -1047,6 +1039,11 @@ export class Enemy {
     if (this.bodyHits > 0) spread *= 1.12;
     if (this.limbHits > 0) spread *= 1.1;
     if (this.elite) spread *= 0.86;
+    const tuning=this.world.encounter;
+    if(tuning) {
+      const fade=THREE.MathUtils.smoothstep(dist,tuning.falloffStart,tuning.track);
+      spread *= 1+(tuning.maxSpreadFactor-1)*fade;
+    }
     return spread;
   }
 
@@ -1174,7 +1171,27 @@ export class EnemyManager {
     this.globalAlerted = false;
     this.grace = 2.2;
     this.bursts = null;
+    this.flash = new THREE.PointLight(0xffc47d, 0, 6, 2);
+    this.scene.add(this.flash);
+    this.distant = new DistantCast(scene, (world.enemySpecs || ENEMY_SPECS).length);
     this.build();
+  }
+
+  prepareRender(camera) {
+    let brightest = null;
+    this.distant.mesh.count = 0;
+    const threshold = 18 * (78 / camera.fov);
+    for (const e of this.enemies) {
+      e.root.visible = !this.world.occluded(camera.position, e.position, e.neutralized ? 2.6 : 1.55);
+      const distance = camera.position.distanceToSquared(e.position);
+      e.lowDetail = distance > (threshold + (e.lowDetail ? -1 : 1)) ** 2;
+      e.visual.visible = !e.lowDetail || e.flashTimer > 0;
+      if (e.root.visible && !e.visual.visible) this.distant.add(e);
+      if (e.muzzleLight.intensity > (brightest?.intensity || 0)) brightest = e.muzzleLight;
+    }
+    this.distant.commit();
+    this.flash.intensity = brightest?.intensity || 0;
+    if (brightest) brightest.getWorldPosition(this.flash.position);
   }
 
   spawnHeadBurst(position) {
@@ -1182,8 +1199,9 @@ export class EnemyManager {
     this.bursts.spawn(position);
   }
 
-  build() {
+  build(cleared) {
     for (const spec of this.world.enemySpecs || ENEMY_SPECS) {
+      if (cleared?.includes(spec.id)) continue;
       this.enemies.push(new Enemy(spec, {
         scene: this.scene,
         world: this.world,
@@ -1194,19 +1212,28 @@ export class EnemyManager {
     }
   }
 
-  reset() {
+  reset(cleared = []) {
     for (const e of this.enemies) e.dispose();
     this.enemies = [];
-    this.neutralizedCount = 0;
     this.globalAlerted = false;
     this.grace = 2.2;
     if (this.bursts) this.bursts.clear();
-    this.build();
+    this.neutralizedCount = cleared.length;
+    this.build(cleared);
   }
 
   update(dt) {
     if (this.grace > 0) this.grace -= dt;
-    for (const e of this.enemies) e.update(dt, this);
+    for (const [index,e] of this.enemies.entries()) {
+      // Sleeping sentries still poll vision. An alert or close approach
+      // immediately restores the normal simulation frequency.
+      if (!e.alerted && !e.neutralized && e.position.distanceToSquared(this.player.position) > 18 ** 2) {
+        e.idleTime = (e.idleTime ?? (index % 6) / 60) + dt;
+        if (e.idleTime < .1) continue;
+      } else e.idleTime = (e.idleTime || 0) + dt;
+      e.update(e.idleTime, this);
+      e.idleTime = 0;
+    }
     if (this.bursts) this.bursts.update(dt);
   }
 
@@ -1217,6 +1244,8 @@ export class EnemyManager {
 
   alertAll(position, source = 'gunshot', radius = 55) {
     if (this.grace > 0 && source === 'gunshot') this.grace = 0;
+    const limit=this.world.encounter?.hearing[source];
+    if (limit!=null) radius=Math.min(radius,limit);
     let woke = false;
     for (const e of this.enemies) {
       if (e.neutralized) continue;
@@ -1258,6 +1287,9 @@ export class EnemyManager {
   }
 
   dispose() {
+    this.scene.remove(this.flash);
+    this.flash.dispose();
+    this.distant.dispose();
     for (const e of this.enemies) e.dispose();
     this.enemies = [];
     if (this.bursts) {

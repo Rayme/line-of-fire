@@ -2,8 +2,11 @@ import fs from 'node:fs';
 
 // Opt-in local QA page. Never included in either distributable game entry.
 const html = fs.readFileSync('dist/index.html', 'utf8').replace('</body>', `
-  <aside style="position:fixed;right:16px;top:16px;z-index:9999;padding:12px;background:#101820ee;color:#eee;font:12px monospace;max-width:420px">
+  <style>aside button { background:#192635; color:#fff; border:1px solid #678; cursor:pointer; } aside button:hover {background:#374859}</style>
+  <aside style="position:fixed;left:16px;top:16px;z-index:9999;padding:12px;background:#101820ee;color:#eee;font:12px monospace;max-width:min(38vw,420px);max-height:85vh;overflow:auto">
     <button id="verify-run">Run checks</button>
+    <button id="verify-drop">Reload 1</button>
+    <button id="verify-insert">Reload 2</button>
     <button id="verify-hotel">Hotel lobby</button>
     <button id="verify-gallery">Hotel gallery</button>
     <button id="verify-exit">Safe exit</button>

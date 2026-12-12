@@ -1,138 +1,143 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { Etching, arc, sides, TAU } from './engraving.js';
 
-// Visual model coordinates; world scale and handling belong to the gun rig.
-// Every static part is baked into one mesh per material and parent (the slide
-// still moves as a group), so a sidearm draws 12 meshes and 3 edge objects
-// instead of one draw call per part.
-export function buildSidearm({ closeUp = false } = {}) {
-  const gun=new THREE.Group(); gun.name='ported-match-sidearm';
-  const lit=(color,roughness,metalness)=> {
-    const material=new THREE.MeshStandardMaterial({color,roughness,metalness,emissive:color,emissiveIntensity:0.3});
-    // A faint view-dependent lift on top of the emissive floor keeps the form
-    // readable where no scene light reaches the gun.
-    material.onBeforeCompile=shader=> {
-      shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',
-        '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += totalEmissiveRadiance * pow( 1.0 - saturate( dot( normalize( vViewPosition ), normal ) ), 2.5 ) * 5.0;');
-    };
-    return material;
-  };
-  const steel=lit(0x3c4652,0.59,0.28);
-  const frame=lit(0x252e38,0.7,0.14);
-  const rubber=lit(0x10161c,0.96,0.01);
-  const copper=lit(0xbd8c5d,0.4,0.48);
-  const silver=lit(0x90979b,0.45,0.42);
-  const black=new THREE.MeshBasicMaterial({color:0x06090c});
-  const red=new THREE.MeshBasicMaterial({color:0xff3e48,toneMapped:false});
-  const sight=new THREE.MeshBasicMaterial({color:0xbed39b,toneMapped:false});
-  const edge=new THREE.LineBasicMaterial({color:0x9daebd,transparent:true,opacity:0.3});
-  const softEdge=new THREE.LineBasicMaterial({color:0x647180,transparent:true,opacity:0.2});
-  // parent -> material -> baked geometries
-  const solids=new Map(), outlines=new Map();
-  const bin=(map,parent,material,geometry)=> {
-    if(!map.has(parent)) map.set(parent,new Map());
-    const byMaterial=map.get(parent);
-    if(!byMaterial.has(material)) byMaterial.set(material,[]);
-    byMaterial.get(material).push(geometry);
-  };
-  const matrix=new THREE.Matrix4(), euler=new THREE.Euler(), quat=new THREE.Quaternion();
-  const at=new THREE.Vector3(), one=new THREE.Vector3(1,1,1);
-  const add=(geometry,material,x=0,y=0,z=0,parent=gun,outline=null,rx=0,ry=0,rz=0,scale=one)=> {
-    matrix.compose(at.set(x,y,z),quat.setFromEuler(euler.set(rx,ry,rz)),scale);
-    if(outline) bin(outlines,parent,outline,new THREE.EdgesGeometry(geometry,32).applyMatrix4(matrix));
-    const flat=geometry.index?geometry.toNonIndexed():geometry;
-    flat.applyMatrix4(matrix);
-    bin(solids,parent,material,flat);
-    if(flat!==geometry) geometry.dispose();
-  };
-  const box=(w,h,d,x,y,z,mat=frame,parent=gun,r=0.004,outline=null,rx=0)=>
-    add(new RoundedBoxGeometry(w,h,d,1,r),mat,x,y,z,parent,outline,rx);
-  const inlay=(w,h,d,x,y,z,material,parent=gun,rx=0)=>
-    add(new THREE.BoxGeometry(w,h,d),material,x,y,z,parent,null,rx);
-  const polygon=(points,Type=THREE.Shape)=> {
-    const shape=new Type(); shape.moveTo(...points[0]);
-    points.slice(1).forEach(p=>shape.lineTo(...p)); shape.closePath(); return shape;
-  };
-  const slide=new THREE.Group(); slide.name='slide'; gun.add(slide);
-  // Real openings in the thin slide walls reveal the single copper barrel.
-  for(const side of [-1,1]) {
-    const wall=polygon([[-0.085,0.014],[-0.085,0.072],[-0.072,0.09],
-      [0.29,0.09],[0.31,0.076],[0.31,0.006],[-0.065,0.006]]);
-    wall.holes.push(polygon([[-0.035,0.036],[-0.04,0.046],[-0.04,0.086],
-      [0.053,0.086],[0.053,0.043],[0.044,0.036]],THREE.Path));
-    for(const [a,b] of [[0.145,0.204],[0.218,0.253]]) {
-      wall.holes.push(polygon([[a,0.034],[a+0.012,0.064],[b,0.064],[b-0.012,0.034]],THREE.Path));
+const carbon=0x0d1722, ink=0x040912, blue=0x263846, pearl=0xded6bd;
+const brass=0xc6894e, gold=0xffcd81, chalk=0xe5f7ff, red=0xff3946, seam=0x73899e;
+
+// The Eclipse prop is an imaginary lacquered sculpture. Coordinates here
+// stay local to the existing animation and first-person collision envelope.
+export function buildSidearm({closeUp=false,animated=false}={}) {
+  const gun=new THREE.Group();
+  gun.name='eclipse';
+  const base=new Etching(), shell=new Etching();
+  const profile=(z,w,h,y,cut=.32)=>[
+    [-w*(1-cut),h],[w*(1-cut),h],[w,h*(1-cut)],[w,-h*(1-cut)],
+    [w*(1-cut),-h],[-w*(1-cut),-h],[-w,-h*(1-cut)],[-w,h*(1-cut)]
+  ].map(([u,v])=>[u,y+v,z]);
+  const prism=(part,z1,z2,w,h,y,color,edge)=>part.loft([profile(z1,w,h,y),profile(z2,w,h,y)],color,edge);
+  const style={rough:.4,metal:.36,opacity:.78,rim:.18};
+
+  // Broad ink silhouette, split porcelain shoulders, champagne reveal.
+  base.loft([profile(-.358,.026,.022,.045),profile(-.31,.042,.03,.04),
+    profile(-.26,.041,.032,.014),profile(.068,.042,.031,-.012),profile(.102,.032,.022,-.02)],carbon,seam);
+  shell.loft([profile(-.324,.033,.029,.055),profile(-.297,.043,.042,.051),
+    profile(.061,.043,.042,.051),profile(.084,.036,.035,.051)],blue,chalk);
+  for(const s of sides) {
+    const plate=(points,color,x=.044,edge=seam,lit=false)=>
+      shell.face(points.map(([z,y])=>[s*x,y,z]),color,edge,lit);
+    plate([[-.3,.074],[-.278,.087],[-.087,.087],[-.121,.039],[-.268,.039]],pearl,.044,0xffefc7);
+    plate([[-.109,.039],[-.075,.087],[-.034,.087],[-.054,.039]],carbon);
+    plate([[-.043,.038],[-.023,.087],[.044,.087],[.061,.07],[.061,.038]],pearl,.044,0xffefc7);
+    plate([[-.302,.026],[-.29,.032],[.063,.032],[.056,.026]],brass,.044,gold);
+    plate([[-.292,.013],[-.265,.021],[-.063,.021],[-.084,.013]],ink);
+    plate([[-.084,.049],[-.068,.075],[-.055,.075],[-.068,.049]],red,.045,0,true);
+    shell.line([[-.31,.08],[-.28,.094],[.061,.094],[.082,.076]].map(([z,y])=>[s*.029,y,z]),chalk);
+    if(closeUp) {
+      // Hand-ruled comet motif, laid over both enamel panels.
+      for(let i=0;i<7;i++) {
+        const z=.008+i*.0074;
+        plate([[z,.046],[z-.003,.046],[z-.019,.079],[z-.016,.079]],blue,.045,0);
+      }
+      for(let i=0;i<4;i++) shell.line([[-.27,.048+i*.009],[-.179,.048+i*.009],
+        [-.151,.063],[-.133+i*.005,.063]].map(([z,y])=>[s*.045,y,z]),carbon);
+      for (const r of [.016,.011,.006]) shell.line(arc(-.207,.063,0,r,r,0,TAU,24)
+        .map(([z,y])=>[s*.0455,y,z]),ink);
     }
-    const geometry=new THREE.ExtrudeGeometry(wall,{depth:0.006,bevelEnabled:false});
-    geometry.rotateY(Math.PI/2); geometry.translate(side<0?-0.043:0.037,0,0);
-    add(geometry,steel,0,0,0,slide,edge);
-    for(const z of [0.045,0.058,0.071,-0.267,-0.281,-0.295]) {
-      inlay(0.0015,0.052,0.005,side*0.0438,0.045,z,black,slide,-0.38);
+    const side=(points,color)=>base.face(points.map(([z,y])=>[s*.0425,y,z]),color,seam);
+    side([[-.252,0],[-.238,-.024],[-.12,-.038],[-.135,0]],blue);
+    side([[-.11,-.031],[-.085,.003],[.047,.005],[.063,-.019]],carbon);
+    base.line([[s*.043,-.023,-.23],[s*.043,-.028,-.144],[s*.043,-.009,-.13]],gold);
+  }
+  prism(base,-.366,-.316,.042,.04,.048,carbon,chalk);
+  prism(base,-.361,-.354,.043,.041,.048,brass,gold);
+  base.face(arc(0,.049,-.367,.025,.025,0,TAU,12).slice(0,-1),ink,brass);
+  base.line(arc(0,.049,-.3675,.019),red);
+
+  base.form([[-.247,.088,.128,.079],[-.208,.08,.119,.071],[-.112,.075,.102,.052],
+    [-.052,.087,.119,.046],[-.023,.073,.115,.037]],carbon,seam);
+  const plates=animated?new Etching():base;
+  plates.form([[-.258,.083,.123,.082],[-.25,.095,.14,.081],[-.231,.094,.139,.077]],blue,chalk);
+  plates.form([[-.234,.092,.133,.077],[-.228,.09,.132,.076]],brass,gold);
+  base.bar([0,-.028,-.129],[0,-.118,-.11],.048,.016,blue,seam);
+  base.bar([0,-.12,-.115],[0,-.134,.003],.048,.014,blue,seam);
+  base.bar([0,-.036,-.042],[0,-.09,-.029],.013,.014,brass);
+  for(const s of sides) {
+    if(closeUp) {
+      const panel=(z,y)=>[s*.044,y,z];
+      base.face([panel(.025,-.065),panel(.073,-.064),panel(.114,-.203),
+        panel(.044,-.216)],blue,brass);
+      for(const r of [.014,.019]) base.line(arc(.062,-.108,0,r,r,0,TAU,16)
+        .map(([z,y])=>[s*.045,y,z]),gold);
+      for(let i=0;i<6;i++) {
+        const y=-.075-i*.009;
+        base.line([[s*.045,y,.025],[s*.045,y-.007,.034]],seam);
+      }
+    }
+    for(let i=0;i<(closeUp?6:4);i++) {
+      const y=-.2+i*(closeUp?.014:.03);
+      base.line([[s*.045,y,.038],[s*.045,y+.01,.058],[s*.045,y+.003,.084]],seam);
     }
   }
-  box(0.074,0.012,0.04,0,0.084,0.065,steel,slide,0.003);
-  box(0.074,0.012,0.255,0,0.084,-0.1825,steel,slide,0.003);
-  box(0.074,0.01,0.39,0,0.011,-0.11,steel,slide,0.002);
-  box(0.078,0.071,0.009,0,0.049,0.081,frame,slide,0.003,softEdge);
-  add(new THREE.CylinderGeometry(0.018,0.018,0.405,12),copper,0,0.049,-0.1625,gun,null,Math.PI/2);
-  // Integrated chamfered nose with one bore and a small top scallop.
-  const nose=polygon([[-0.043,0.021],[-0.043,0.075],[-0.034,0.084],
-    [-0.014,0.084],[-0.014,0.074],[0.014,0.074],[0.014,0.084],
-    [0.034,0.084],[0.043,0.075],[0.043,0.021],[0.03,0.006],[-0.03,0.006]]);
-  const hole=new THREE.Path(); hole.absarc(0,0.049,0.019,0,Math.PI*2,true); nose.holes.push(hole);
-  add(new THREE.ExtrudeGeometry(nose,{depth:0.055,bevelEnabled:false}),steel,0,0,-0.365,gun,softEdge);
-  add(new THREE.TorusGeometry(0.017,0.002,5,12),copper,0,0.049,-0.366);
-  add(new THREE.CircleGeometry(0.015,12),black,0,0.049,-0.368,gun,null,0,Math.PI);
-  box(0.078,0.049,0.39,0,-0.0185,-0.12,frame,gun,0.004,softEdge);
-  for(const side of [-1,1]) {
-    inlay(0.002,0.009,0.24,side*0.04,-0.028,-0.17,black);
-    inlay(0.004,0.015,0.047,side*0.042,-0.006,0.022,steel);
-    inlay(0.003,0.008,0.05,side*0.043,-0.04,-0.062,rubber);
+  // A recessed black medallion with stacked halo arcs faces the camera.
+  prism(shell,.08,.088,.031,.031,.051,carbon,gold);
+  shell.face(arc(0,.051,.0885,.023,.023,0,TAU,12).slice(0,-1),ink,seam);
+  shell.line(arc(0,.051,.089,.018),gold);
+  shell.line(arc(0,.051,.089,.014,.014,.25,4.8),brass);
+  shell.face([[0,.062,.09],[.006,.051,.09],[0,.04,.09],[-.006,.051,.09]],red,0,true);
+  if(closeUp) for(let i=0;i<16;i++) {
+    const a=i*TAU/16;
+    shell.line([.021,.024].map(r=>[r*Math.cos(a),.051+r*Math.sin(a),.089]),chalk);
   }
-  box(0.074,0.202,0.115,0,-0.144,0.058,rubber,gun,0.012,softEdge,-0.22);
-  box(0.095,0.025,0.142,0,-0.245,0.081,frame,gun,0.004,softEdge);
-  for(const side of [-1,1]) {
-    for(let i=0;i<(closeUp?8:5);i++) {
-      const y=-0.09-i*(closeUp?0.018:0.029), z=0.048+(-y-0.09)*0.22;
-      inlay(0.002,0.006,0.074,side*0.0375,y,z,frame);
+  // Open arch. Its gold inner contour and stepped outer facets stay clear
+  // of the screen centre in the close view.
+  const frame=(z,k)=>[[-.031,.107],[-.032,.155],[-.024,.176],[-.013,.184],
+    [.013,.184],[.024,.176],[.032,.155],[.031,.107]]
+    .map(([x,y])=>[x*k,.145+(y-.145)*k,z]);
+  const ring=(z,k1,k2,color)=>{
+    const a=frame(z,k1), b=frame(z,k2);
+    for(let i=1;i<a.length;i++) shell.face([a[i-1],a[i],b[i],b[i-1]],color);
+    shell.line(b,k2>1.25?chalk:gold);
+  };
+  for(const k of [1,1.34]) {
+    const a=frame(.025,k), b=frame(.063,k);
+    for(let i=1;i<a.length;i++) shell.face([a[i-1],a[i],b[i],b[i-1]],carbon);
+    shell.line(a,seam);
+  }
+  ring(.025,1,1.34,blue);
+  ring(.063,1,1.08,brass);
+  ring(.063,1.08,1.26,carbon);
+  ring(.063,1.26,1.34,pearl);
+  shell.box(0,.098,.028,.084,.021,.089,carbon,seam);
+  for(const s of sides) {
+    shell.box(s*.038,.115,.046,.017,.046,.04,blue,seam);
+    shell.face([[.031,.126],[.042,.126],[.042,.12],[.031,.12]].map(([x,y])=>[x*s,y,.067]),gold,0,true);
+    if(closeUp) for(let i=0;i<3;i++) {
+      const x=s*(.013+i*.006);
+      shell.line([[x,.108,.073],[x,.098,.073]],chalk);
     }
-    for(const y of [-0.11,-0.205]) inlay(0.003,0.009,0.009,side*0.039,y,0.058,steel);
   }
-  box(0.069,0.081,0.018,0,-0.085,-0.12,frame,gun,0.004,softEdge,0.18);
-  box(0.07,0.015,0.139,0,-0.132,-0.059,frame,gun,0.005,softEdge);
-  box(0.013,0.052,0.018,0,-0.088,-0.042,silver,gun,0.003,null,-0.18);
-  for(const y of [-0.073,-0.087,-0.101]) inlay(0.002,0.007,0.009,0.007,y,-0.044,black);
-  box(0.057,0.016,0.061,0,-0.014,0.113,frame,gun,0.004,softEdge,0.3);
-  add(new THREE.TorusGeometry(0.023,0.0045,5,10,Math.PI*1.65),copper,0,0.016,0.117,gun,null,0,Math.PI/2,0,new THREE.Vector3(0.8,0.65,1));
-  // Open reflex hood; its red dot at y=.148 is aligned by the ADS rig.
-  const hood=polygon([[-0.043,0.09],[-0.043,0.151],[-0.034,0.19],[-0.024,0.201],
-    [0.024,0.201],[0.037,0.185],[0.043,0.149],[0.043,0.09]]);
-  hood.holes.push(polygon([[-0.03,0.112],[-0.03,0.15],[-0.022,0.183],
-    [0.022,0.183],[0.03,0.15],[0.03,0.112]],THREE.Path));
-  add(new THREE.ExtrudeGeometry(hood,{depth:0.018,bevelEnabled:false}),frame,0,0,0.044,slide,softEdge);
-  box(0.084,0.014,0.094,0,0.094,0.035,frame,slide,0.003);
-  const glass=new THREE.MeshBasicMaterial({color:0x719a87,transparent:true,opacity:0.09,depthWrite:false,side:THREE.DoubleSide});
-  add(new THREE.PlaneGeometry(0.059,0.065),glass,0,0.148,0.055,slide);
-  // The dot stays its own positioned mesh: the ADS checks project its origin.
-  const dot=new THREE.Mesh(new THREE.CircleGeometry(0.002,8),red);
-  dot.position.set(0,0.148,0.064); dot.castShadow=true; dot.receiveShadow=true; slide.add(dot);
-  for(const side of [-1,1]) {
-    add(new THREE.CylinderGeometry(0.012,0.012,0.007,10),frame,side*0.046,0.126,0.051,slide,null,0,0,Math.PI/2);
+  base.mount(gun,'graphite',style);
+  const slide=shell.mount(gun,'slide',style);
+  const dot=new THREE.Mesh(new THREE.CircleGeometry(.0022,16),
+    new THREE.MeshBasicMaterial({color:red,toneMapped:false}));
+  dot.position.set(0,.148,.064);
+  slide.add(dot);
+  gun.userData={slide,muzzle:new THREE.Vector3(0,.049,-.368),
+    ejection:new THREE.Vector3(.045,.052,-.005),
+    grips:[new THREE.Vector3(-.1,-.105,-.015),new THREE.Vector3(.035,-.095,.065)]};
+  if(animated) {
+    plates.form([[-.23,.064,.095,.078],[-.086,.063,.082,.049],[-.071,.05,.061,.046]],blue,seam);
+    for(const s of sides) {
+      const x=s*.0325;
+      plates.line([[x,-.222,.05],[x,-.093,.026],[x,-.093,.07],[x,-.222,.1]],brass,true);
+      for(let i=0;i<4;i++)
+        plates.box(x,-.111-.022*i,.053+.0045*i,.002,.009,.018,pearl);
+    }
+    for(let i=0;i<5;i++) {
+      const y=-.104-i*.023, z=.095+i*.005;
+      plates.face([[-.018,y,z],[.018,y,z],[.018,y+.007,z-.001],[-.018,y+.007,z-.001]],gold,null,true);
+    }
+    gun.userData.magazine=plates.mount(gun,'magazine',style);
   }
-  box(0.013,0.015,0.025,0,0.097,-0.281,frame,slide,0.002);
-  inlay(0.006,0.004,0.017,0,0.106,-0.281,sight,slide);
-  for(const [parent,byMaterial] of solids) for(const [material,list] of byMaterial) {
-    const mesh=new THREE.Mesh(mergeGeometries(list),material);
-    mesh.castShadow=true; mesh.receiveShadow=true; parent.add(mesh);
-    list.forEach(geometry=>geometry.dispose());
-  }
-  for(const [parent,byMaterial] of outlines) for(const [material,list] of byMaterial) {
-    parent.add(new THREE.LineSegments(mergeGeometries(list),material));
-    list.forEach(geometry=>geometry.dispose());
-  }
-  gun.userData={slide,muzzle:new THREE.Vector3(0,0.049,-0.368),
-    ejection:new THREE.Vector3(0.045,0.052,-0.005),
-    grips:[new THREE.Vector3(-0.1,-0.105,-0.015),new THREE.Vector3(0.035,-0.095,0.065)]};
   return gun;
 }

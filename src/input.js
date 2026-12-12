@@ -1,6 +1,6 @@
 const BLOCKED_KEYS = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight',
-  'ControlLeft', 'ControlRight', 'KeyC', 'KeyQ', 'KeyE', 'KeyR', 'KeyM', 'Escape', 'Tab',
+  'ControlLeft', 'ControlRight', 'KeyC', 'KeyQ', 'KeyE', 'KeyR', 'KeyF', 'KeyM', 'Escape', 'Tab',
 ]);
 
 export class Input {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { Mission } from '../src/mission.js';
 import { World } from '../src/world.js';
 import { Player } from '../src/player.js';
 import { Input } from '../src/input.js';
@@ -10,17 +11,8 @@ import { weaponBlocked, viewmodelVolumes, sidearmVolumes } from '../src/weapon-c
 import { Effects } from '../src/effects.js';
 import { AudioEngine } from '../src/audio.js';
 
-// Only drawing is stubbed: run the actual movement, rays, weapons and AI.
+import { silent } from './stubs.js';
 const noop = () => {};
-globalThis.window = new EventTarget();
-globalThis.document = Object.assign(new EventTarget(), {
-  createElement: () => ({ getContext: () => ({
-    clearRect: noop, fillRect: noop, fillText: noop,
-    beginPath: noop, moveTo: noop, lineTo: noop, closePath: noop, stroke: noop, fill: noop,
-    createRadialGradient: () => ({ addColorStop: noop }),
-  }) }),
-});
-const silent = new Proxy({}, { get: () => noop });
 const scene = new THREE.Scene();
 const world = new World(scene, 'interior');
 const input = new Input();
@@ -50,6 +42,43 @@ function walkTo(x, z) {
   assert.fail(`route blocked at ${player.position.toArray()} toward ${x},${z}`);
 }
 
+check('reload shows both props in sequence and issues each cue once',()=>{
+  const cues=[], audio=player.audio;
+  const pose=player.weapon.userData.reload;
+  const onScreen=(mesh,point)=>{
+    player.camera.updateMatrixWorld(true);
+    const p=mesh.localToWorld(point).project(player.camera);
+    assert.ok(mesh.visible && Math.max(Math.abs(p.x),Math.abs(p.y),Math.abs(p.z))<1,p.toArray().join(','));
+  };
+  try {
+    player.audio=new Proxy({reload:cue=>cues.push(cue)}, {get:(o,k)=>o[k]||noop});
+    reset(0,0,20);
+    player.ammo=5; player.startReload(); tick(50);
+    assert.deepEqual(cues,['start','drop']);
+    assert.ok(pose.active && pose.old.position.y<-.2 && !pose.fresh.visible);
+    onScreen(pose.old,v(0,-.15,.07));
+    tick(39);
+    assert.ok(!pose.old.visible && pose.fresh.position.y<-.2);
+    onScreen(pose.fresh,v(0,-.15,.07));
+    onScreen(pose.hand,v(-.06,-.09,.02));
+    tick(30);
+    assert.deepEqual(cues,['start','drop','seat']);
+    assert.ok(pose.fresh.position.length()<.001 && player.reloading && player.ammo===5);
+    tick(35);
+    assert.deepEqual(cues,['start','drop','seat','return']);
+    assert.ok(!pose.active && !pose.fresh.visible && pose.old.visible && !pose.hand.position.length());
+    assert.equal(player.ammo,12);
+  } finally {player.audio=audio; reset(0,0,20);}
+});
+check('interrupted reload cannot leave a prop or displaced hand on retry',()=>{
+  player.ammo=2; player.startReload(); tick(90);
+  const pose=player.weapon.userData.reload;
+  assert.ok(pose.active && pose.fresh.visible);
+  player.die('body');
+  assert.ok(!pose.active && !pose.fresh.visible && !player.reloading && player.ammo===2);
+  reset(0,0,20);
+  assert.ok(pose.old.visible && !pose.old.position.length() && !pose.hand.position.length());
+});
 check('all seven spawns are supported, clear of solids, and hidden from reception', () => {
   for (const enemy of manager.enemies) {
     assert.equal(world.walkableTop(enemy.position.x, enemy.position.z, 0.3, enemy.floor + 0.01), enemy.floor);
@@ -642,5 +671,142 @@ check('enemy disposal releases the muzzle-flash texture', () => {
   texture.addEventListener('dispose', () => { disposed = true; });
   e.dispose();
   assert.ok(disposed);
+});
+check('moving guards plant alternate feet in world space and settle after stopping',()=>{
+  for(const [dx,dz] of [[0,-1],[0,1],[1,0],[-1,0]]) {
+    const e=new Enemy({id:'walk',name:'test',x:0,z:0,floor:0,heading:0,zone:[-5,5,-5,5],accuracy:1},
+      {scene:new THREE.Scene(),world,player,callbacks:silent});
+    const last=[v(),v()], peak=[0,0];
+    let held=0;
+    try {
+      e.moveSpeed=1.4;
+      for(let i=0;i<120;i++) {
+        e.position.x+=.014*dx; e.position.z+=.014*dz;
+        e.root.position.copy(e.position); e.animateIdle(.01);
+        for(const [j,leg] of e.legs.entries()) {
+          const p=leg.shoe.getWorldPosition(v());
+          assert.ok(p.y>.025 && p.y<.18);
+          peak[j]=Math.max(peak[j],p.y);
+          if(p.distanceTo(last[j])<.001) held++;
+          last[j].copy(p);
+        }
+      }
+      assert.ok(held>85 && peak.every(y=>y>.11),[dx,dz,held,...peak].join(','));
+      e.moveSpeed=0;
+      for(let i=0;i<80;i++) e.animateIdle(.01);
+      for(const leg of e.legs) assert.ok(Math.abs(leg.shoe.getWorldPosition(v()).y-.05)<.01);
+      assert.ok(Math.abs(e.getHeadSphere().center.y-1.66)<.02);
+    } finally {e.dispose();}
+  }
+});
+const roofScene=new THREE.Scene();
+const roof=new World(roofScene,'meridian');
+player.world=roof;
+const roofEnemies=new EnemyManager({scene:roofScene,world:roof,player,callbacks:silent});
+check('observatory has solid supported spawns and a sheltered entrance',()=>{
+  assert.ok(clearPosition(roof,roof.spawn));
+  for(const e of roofEnemies.enemies) {
+    assert.ok(clearPosition(roof,e.position),'solid '+e.id);
+    assert.ok(!roof.lineOfSight(roof.spawn.clone().add(v(0,1.66,0)),e.getHeadSphere().center),'visible '+e.id);
+  }
+});
+check('a full wall culls the costume but never a partial silhouette or a doorway',()=>{
+  const eye=v(0,1.66,33);
+  assert.ok(roof.occluded(eye,v(0,0,22),1.55));
+  assert.ok(!roof.occluded(eye,v(9,0,27),1.55));
+  assert.ok(!roof.occluded(v(12,1.66,32),v(12,0,27),1.55));
+});
+check('distant character instances keep finite transforms, with the full rig on approach',()=>{
+  const camera=new THREE.PerspectiveCamera(78,16/9,.03,180);
+  camera.position.set(0,15,60);
+  roofEnemies.prepareRender(camera);
+  const mesh=roofEnemies.distant.mesh;
+  assert.ok(mesh.count>0 && mesh.count<=mesh.instanceMatrix.count);
+  assert.ok(mesh.instanceMatrix.array.every(Number.isFinite));
+  const e=roofEnemies.enemies[0];
+  camera.position.copy(e.position).add(v(0,1.66,1));
+  roofEnemies.prepareRender(camera);
+  assert.ok(e.root.visible && e.visual.visible);
+});
+check('both wings, central stairs, summit and lift are walkable in both directions',()=>{
+  for(const side of [-1,1]) {
+    reset(0,0,33);
+    const path=[[9*side,31],[18.5*side,26],[18.5*side,15],[21*side,15],[21*side,4],[21*side,-3],[25*side,-3],
+      [21*side,-3],[21*side,-12],[13*side,-12],[13*side,-13],[2*side,-13],[0,-19],[0,-29],[0,-33],
+      [-14,-33],[-19,-33],[-19,-30],[-24,-30],[-19,-30],[-19,-34],[0,-34],[18,-34],[24,-34]];
+    for (const p of path) walkTo(...p);
+    assert.ok(roof.atExit(player.position));
+    for (const p of path.reverse()) walkTo(...p);
+    walkTo(0,33);assert.equal(player.position.y,0);
+  }
+  reset(0,0,5);walkTo(0,-7);assert.equal(player.position.y,3);
+  walkTo(0,5);assert.equal(player.position.y,0);
+});
+check('observatory sight has a tracking margin, local noise and gradual distance penalty',()=>{
+  const e=roofEnemies.enemies[0], tuning=roof.encounter;
+  try {
+    const sight=d=>{reset(e.position.x,e.floor,e.position.z-d);e.updateVision();return e.visiblePlayer;};
+    roofEnemies.alertAll(e.position.clone(),'gunshot');
+    for(const other of roofEnemies.enemies) {
+      const offset=other.position.clone().sub(e.position);
+      assert.equal(other.alerted,Math.hypot(offset.x,offset.z)<=16);
+    }
+    assert.ok(!e.canSuppress());
+    e.world={encounter:tuning,lineOfSight:()=>true};
+    e.state='aim'; e.aimTimer=.01;
+    assert.ok(!sight(19) && sight(17) && e.aimTimer>=.75);
+    assert.ok(sight(20) && !sight(22) && !e.canSuppress() && !sight(20));
+    for(const d of [8,15,21]) {
+      e.lastKnown.copy(e.position); e.lastKnown.z-=d;
+      e.world.encounter=null;
+      const baseline=e.computeSpread('body');
+      e.world.encounter=tuning;
+      assert.ok(Math.abs(e.computeSpread('body')/baseline-({8:1,15:2,21:3})[d])<1e-6);
+    }
+    e.world.encounter=null;
+    assert.ok(sight(38));
+  } finally {e.world=roof;roofEnemies.reset();}
+});
+check('observatory route exposure stays bounded with every guard alerted at spawn',()=>{
+  const samples=[[0,0,33],[0,0,5],[0,3,-7],[0,3,-19],[0,6,-29],[0,6,-33],[24,6,-34]];
+  for(const side of [-1,1]) {
+    for(const [x,y,z] of [[9,0,31],[18.5,0,26],[18.5,0,15],[21,0,15],[21,3,4],[21,3,-3],
+      [25,3,-3],[21,3,-12],[13,3,-12],[2,3,-13],[19,6,-33],[19,6,-30],[24,6,-30]]) {
+      samples.push([x*side,y,z]);
+    }
+  }
+  try {
+    let exposed=0;
+    for(const point of samples) {
+      reset(...point);
+      assert.ok(clearPosition(roof,player.position));
+      const seen=roofEnemies.enemies.filter(e=>{
+        e.visiblePlayer=false; e.alerted=true; e.updateVision();
+        return e.visiblePlayer;
+      }).length;
+      if(seen) exposed++;
+      assert.ok(seen<=4,point.join(','));
+    }
+    assert.ok(exposed>samples.length*.75);
+  } finally {roofEnemies.reset();}
+});
+check('relay requires local sustained interaction, both orders, all links, then extraction',()=>{
+  for(const order of [[0,1],[1,0]]) {
+    const m = new Mission(roof), lift=v(24,6,-34);
+    const [a,b,c]=[...order,2].map(i=>m.stations[i]);
+    m.update(10,c.position,true);
+    assert.equal(c.progress,0);
+    m.update(1,a.position,true); m.update(4,lift,true);m.update(1,a.position,false);
+    assert.equal(a.progress,.5);
+    assert.equal(m.update(1,a.position,true),a);
+    assert.equal(m.update(2,b.position,true),b);
+    assert.equal(m.won(lift),false);
+    const restored = new Mission(roof,{completed:m.completed});
+    assert.deepEqual(restored.targets,[c]);
+    restored.update(4,c.position,true);
+    assert.ok(!restored.won(c.position) && restored.won(lift));
+  }
+  roofEnemies.reset(['M-1','M-2']);assert.equal(roofEnemies.remaining,16);
+  roofEnemies.dispose();roof.dispose();assert.equal(roofScene.children.length,0);
 });
 console.log(`${count} regression checks passed.`);

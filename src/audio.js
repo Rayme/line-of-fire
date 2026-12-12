@@ -225,14 +225,19 @@ export class AudioEngine {
     this.tone({ freq: 760, dur: 0.025, vol: 0.03, type: 'square' });
   }
 
-  reload() {
+  reload(cue) {
     if (!this.ready) return;
-    this.noise({ dur: 0.035, vol: 0.07, freq: 1900, q: 2.6, type: 'bandpass' });
-    this.noise({ dur: 0.04, vol: 0.08, freq: 1100, q: 2, type: 'bandpass', when: 0.28 });
-    this.tone({ freq: 260, endFreq: 180, dur: 0.045, vol: 0.04, type: 'square', when: 0.34 });
-    this.noise({ dur: 0.045, vol: 0.09, freq: 2600, q: 2.5, type: 'bandpass', when: 0.92 });
-    this.tone({ freq: 520, endFreq: 700, dur: 0.04, vol: 0.035, type: 'square', when: 0.98 });
-    this.noise({ dur: 0.03, vol: 0.055, freq: 3600, q: 3, type: 'bandpass', when: 1.17 });
+    if (cue === 'start') {
+      this.noise({ dur: 0.035, vol: 0.07, freq: 1900, q: 2.6, type: 'bandpass' });
+    } else if (cue === 'drop') {
+      this.noise({ dur: 0.04, vol: 0.08, freq: 1100, q: 2, type: 'bandpass' });
+      this.tone({ freq: 260, endFreq: 180, dur: 0.045, vol: 0.04, type: 'square', when: 0.06 });
+    } else if (cue === 'seat') {
+      this.noise({ dur: 0.045, vol: 0.09, freq: 2600, q: 2.5, type: 'bandpass' });
+      this.tone({ freq: 520, endFreq: 700, dur: 0.04, vol: 0.035, type: 'square', when: 0.06 });
+    } else if (cue === 'return') {
+      this.noise({ dur: 0.03, vol: 0.055, freq: 3600, q: 3, type: 'bandpass' });
+    }
   }
 
   hitmarker(head = false) {

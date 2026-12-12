@@ -1,5 +1,7 @@
+import { Showroom } from './showroom.js';
 import * as THREE from 'three';
 import { createWorld } from './world.js';
+import { Mission, chapters, formatTime, bestTime, badges } from './mission.js';
 import { Input } from './input.js';
 import { AudioEngine } from './audio.js';
 import { Effects } from './effects.js';
@@ -9,12 +11,6 @@ import { EnemyManager } from './enemies.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-
-function formatTime(seconds) {
-  const m = Math.floor(seconds / 60);
-  const s = Math.floor(seconds % 60);
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
 
 class Game {
   constructor() {
@@ -26,7 +22,12 @@ class Game {
       alpha: false,
       stencil: false,
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    this.quality = 'auto';
+    this.autoScale = 1;
+    this.frameBudget = [];
+    this.perf = document.getElementById('performance');
+    this.perfFrames = 0;
+    this.perfTime = 0;
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -43,7 +44,9 @@ class Game {
     this.audio = new AudioEngine();
     this.ui = new UI();
     this.effects = new Effects(this.scene);
-    this.world = createWorld(this.scene);
+    this.world = createWorld(this.scene, 'meridian');
+    this.checkpoint = null;
+    this.mission = new Mission(this.world);
 
     this.state = 'menu';
     this.menuTime = 0;
@@ -68,10 +71,17 @@ class Game {
       resume: () => this.resumeGame(),
       restart: () => this.startGame(),
       menu: () => this.returnToMenu(),
+      retry: () => { if (this.checkpoint) this.startGame(this.checkpoint); },
+      next: () => {
+        const id = chapters[chapters.indexOf(this.world.id)+1];
+        if (id) { this.changeMap(id); this.startGame(); }
+      },
       map: id => this.changeMap(id),
+      quality: value => { this.quality = value; this.resize(); },
     });
     this.ui.setMission(this.world, this.enemies.total);
 
+    this.showroom = new Showroom();
     this.bindDom();
     this.ui.showMenu();
     this.player.setWeaponVisible(false);
@@ -87,6 +97,7 @@ class Game {
   freshStats() {
     return {
       shots: 0,
+      reloads: 0,
       hits: 0,
       headshots: 0,
       kills: 0,
@@ -106,7 +117,7 @@ class Game {
       ui: this.ui,
       callbacks: {
         onAmmo: () => {},
-        onReloadStart: () => {},
+        onReloadStart: () => { this.stats.reloads++; },
         onShot: () => {
           this.stats.shots = this.player.shotsFired;
         },
@@ -164,7 +175,14 @@ class Game {
     });
 
     window.addEventListener('keydown', (e) => {
-      if (e.code === 'Escape') {
+      if (e.code === 'F3') {
+        e.preventDefault();
+        if (!e.repeat) {
+          this.perf.hidden = !this.perf.hidden;
+          this.perfFrames = this.perfTime = 0;
+          this.perf.textContent = '';
+        }
+      } else if (e.code === 'Escape') {
         if (this.state === 'playing') {
           // Browsers exit pointer lock on ESC themselves; pause here regardless.
           this.pauseGame();
@@ -181,8 +199,14 @@ class Game {
   }
 
   resize() {
+    this.forceRender = true;
     const w = window.innerWidth;
     const h = window.innerHeight;
+    const native = window.devicePixelRatio || 1;
+    const ratio = this.quality === 'high' ? Math.min(native, 2) :
+      this.quality === 'low' ? Math.min(native, .8, 1440/w) :
+      Math.min(native, 1.5, Math.sqrt(2700000/(w*h))) * this.autoScale;
+    this.renderer.setPixelRatio(ratio);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
@@ -190,13 +214,19 @@ class Game {
 
   // -------------------------------------------------------------- run lifecycle
 
-  resetRun() {
+  resetRun(saved) {
+    this.frameBudget.length = 0;
+    this.checkpoint = saved || null;
+    this.mission = new Mission(this.world, saved);
     this.effects.clear();
-    this.player.reset(this.world.spawn, this.world.spawnYaw);
+    this.player.reset(saved?.position || this.world.spawn, saved?.yaw ?? this.world.spawnYaw);
     this.player.setWeaponVisible(true);
-    this.enemies.reset();
-    this.stats = this.freshStats();
-    this.runTime = 0;
+    // The menu has a pristine cast. Only replays need to build it again.
+    if (this.state !== 'menu' || saved) this.enemies.reset(saved?.cleared);
+    this.stats = saved ? { ...saved.stats } : this.freshStats();
+    this.player.shotsFired = this.stats.shots;
+    this.runTime = saved?.time || 0;
+    this.assisted = !!saved;
     this.contactNotified = false;
     this.globalAlertPlayed = false;
     this.intentionalUnlock = false;
@@ -206,18 +236,21 @@ class Game {
     this.ui.setEnemyCount(this.enemies.remaining);
   }
 
-  startGame() {
+  startGame(saved) {
     this.audio.init();
     this.audio.resume();
     this.audio.uiClick();
-    this.resetRun();
+    this.resetRun(saved);
     this.state = 'playing';
     this.input.enabled = true;
     this.ui.startRun();
     this.ui.setFade(true);
-    setTimeout(() => {
+    clearTimeout(this.introTimer);
+    this.introTimer = setTimeout(() => {
       this.ui.setFade(false);
-      this.ui.setIntro();
+      if (this.state !== 'playing') return;
+      if (saved) this.ui.toast('已从检查点继续 · 本局不计纪录');
+      else this.ui.setIntro();
     }, 250);
     this.requestLock();
   }
@@ -231,6 +264,9 @@ class Game {
     // changeMap() already built a fresh manager for the new world; rebuilding it
     // here would construct and dispose all enemies twice.
     if (resetEnemies) this.enemies.reset();
+    this.checkpoint = null;
+    this.mission = new Mission(this.world);
+    this.ui.setMission(this.world, this.enemies.total);
     this.player.reset(this.world.spawn, this.world.spawnYaw);
     this.player.setWeaponVisible(false);
     this.ui.showMenu();
@@ -239,16 +275,34 @@ class Game {
   }
 
   changeMap(id) {
-    if (!['hotel','interior'].includes(id) || id === this.world.id) return;
+    if (!chapters.includes(id) || id === this.world.id) return;
     this.state = 'menu'; this.input.enabled = false; this.input.clear(); this.releaseLock();
     this.effects.clear(); this.enemies.dispose(); this.world.dispose();
     this.world = createWorld(this.scene, id); this.player.world = this.world;
-    this.buildEnemies(); this.ui.setMission(this.world, this.enemies.total);
+    this.buildEnemies();
     this.returnToMenu({ resetEnemies: false });
   }
 
+  updateMission(dt) {
+    const p = this.player.position;
+    const point = this.mission.update(dt,p,this.input.isDown('KeyF'));
+    if (point) {
+      if (this.world.objective === 'relay') {
+        this.enemies.alertAll(p, 'signal', 17);
+        this.audio.tone({freq:440,endFreq:880,dur:.32,vol:.07,send:.35});
+      } else this.audio.uiClick();
+      this.checkpoint = {
+        position:point.position.clone(), yaw:this.player.yaw, completed:[...this.mission.completed],
+        stats:{...this.stats}, time:this.runTime,
+        cleared:this.enemies.enemies.filter(e=>e.neutralized).map(e=>e.id)
+      };
+      this.ui.toast(point.key+'  ·  已保存检查点');
+    }
+    this.ui.guidance(this.mission, this.player, this.runTime);
+  }
+
   checkObjective() {
-    if (this.state !== 'playing' || this.player.dead || !this.world.atExit(this.player.position)) return false;
+    if (this.state !== 'playing' || this.player.dead || !this.mission.won(this.player.position)) return false;
     this.beginVictory(); return true;
   }
 
@@ -310,10 +364,16 @@ class Game {
   }
 
   finishRound(victory) {
+    this.forceRender = true;
     this.releaseLock();
     const accuracy = this.stats.shots > 0 ? Math.round((this.stats.hits / this.stats.shots) * 100) : 0;
+    const eligible = victory && !this.assisted && !this.debugNoAI;
+    const best = bestTime(this.world.id, eligible ? this.runTime : null);
+    const awards = badges(this.world.id, eligible ? {
+      ...this.stats, time:this.runTime, wounded:this.player.wounded, first:this.mission.completed[0]
+    } : null);
     this.ui.showEnd({
-      victory,
+      victory, best, awards, assisted:this.assisted, retry:!!this.checkpoint,
       reason: this.player.deathCause,
       stats: {
         time: formatTime(this.runTime),
@@ -355,7 +415,7 @@ class Game {
     this.player.shake = Math.min(1, this.player.shake + 0.08);
     if (remaining === 0 && this.state === 'playing') {
       if (this.world.objective === 'eliminate') this.beginVictory();
-      else this.ui.toast('威胁已解除，继续前往安全出口');
+      else this.ui.toast(this.world.objective === 'relay' ? '威胁已解除 · 继续任务' : '威胁已解除，继续前往安全出口');
     }
   }
 
@@ -457,6 +517,14 @@ class Game {
 
   positionMenuCamera(dt) {
     this.menuTime += dt;
+    if (this.world.id === 'meridian') {
+      const angle = -.32 + Math.sin(this.menuTime * .09) * .14;
+      this.camera.position.set(11.4*Math.sin(angle), 4.4, 11+11.4*Math.cos(angle));
+      this.camera.rotation.order = 'YXZ';
+      this.camera.lookAt(0,6.55,11);
+      this.camera.rotateY(Math.atan(Math.min(.72,this.camera.aspect*.285)));
+      return;
+    }
     if (this.world.id === 'hotel') {
       this.camera.position.set(1.5 + Math.sin(this.menuTime * 0.1) * 0.1, 1.8, 60.5);
       this.camera.rotation.order = 'YXZ'; this.camera.lookAt(-2,1.25,56.5); return;
@@ -466,61 +534,93 @@ class Game {
     this.camera.lookAt(-1.2, 1.8, -5);
   }
 
-  update(dt) {
+  update(dt, elapsed = dt) {
     if (this.state === 'menu') {
-      this.world.update(dt);
       this.positionMenuCamera(dt);
+      this.world.update(dt);
       this.effects.update(dt);
       return;
     }
 
     if (this.state === 'playing') {
-      this.runTime += dt;
+      this.runTime += elapsed;
       this.player.update(dt);
+      if (this.state !== 'playing') return;
+      this.updateMission(dt);
       if (this.checkObjective()) return;
       if (!this.debugNoAI) this.enemies.update(dt);
       this.world.update(dt);
       this.effects.update(dt);
       this.ui.setEnemyCount(this.enemies.remaining);
-      this.ui.setExitDistance(this.world.exitDistance(this.player.position));
       return;
     }
 
-    if (this.state === 'paused') {
-      return;
-    }
-
-    if (this.state === 'dying' || this.state === 'dead') {
+    if (this.state === 'dying') {
       this.player.update(dt);
       this.enemies.update(dt);
       this.world.update(dt);
       this.effects.update(dt);
       this.endCountdown -= dt;
-      if (this.endCountdown <= 0 && this.state === 'dying') {
+      if (this.endCountdown <= 0) {
         this.state = 'dead';
         this.finishRound(false);
       }
       return;
     }
 
-    if (this.state === 'victory' || this.state === 'cleared') {
+    if (this.state === 'victory') {
       this.world.update(dt);
       this.effects.update(dt);
       this.enemies.updateCorpses(dt);
       this.endCountdown -= dt;
-      if (this.endCountdown <= 0 && this.state === 'victory') {
+      if (this.endCountdown <= 0) {
         this.state = 'cleared';
         this.finishRound(true);
       }
     }
   }
 
+  adaptResolution(elapsed) {
+    if (this.state !== 'playing' || this.quality !== 'auto' || elapsed > .25) return;
+    this.frameBudget.push(elapsed);
+    if (this.frameBudget.length < 120) return;
+    const median = this.frameBudget.sort((a,b)=>a-b)[60];
+    this.frameBudget.length = 0;
+    const next = clamp(this.autoScale + (median > .021 ? -.1 : median < .0175 ? .05 : 0), .7, 1);
+    if (next !== this.autoScale) {
+      this.autoScale = next;
+      this.resize();
+    }
+  }
+
   loop() {
     requestAnimationFrame(this.loop);
-    const dt = Math.min(0.05, this.clock.getDelta());
+    const elapsed = this.clock.getDelta();
+    const dt = Math.min(0.05, elapsed);
     this.dt = dt;
-    this.update(dt);
-    this.renderer.render(this.scene, this.camera);
+    if (this.showroom.open) {
+      this.showroom.render(this.renderer,this.camera.aspect,dt);
+      this.input.endFrame();
+      return;
+    }
+    this.adaptResolution(elapsed);
+    this.update(dt, elapsed);
+    if (this.forceRender || (this.state !== 'paused' && this.state !== 'dead' && this.state !== 'cleared')) {
+      this.enemies.prepareRender(this.camera);
+      this.renderer.render(this.scene, this.camera);
+      this.forceRender = false;
+      if (!this.perf.hidden) {
+        this.perfFrames++;
+        this.perfTime += elapsed;
+        if (this.perfTime >= .5) {
+          const fps = Math.round(this.perfFrames / this.perfTime);
+          const { calls } = this.renderer.info.render;
+          this.perf.textContent = fps + ' FPS   /   ' + calls + ' CALLS   /   ' +
+            this.canvas.width + ' × ' + this.canvas.height;
+          this.perfFrames = this.perfTime = 0;
+        }
+      }
+    }
     this.input.endFrame();
   }
 
@@ -583,6 +683,8 @@ class Game {
       enemies: this.enemies.getDebugState(),
       pointerLocked: document.pointerLockElement === this.canvas,
       map: this.world.id,
+      completed:[...this.mission.completed],
+      checkpoint:!!this.checkpoint,
       objective: this.world.objective,
       exit: this.world.exit || null,
       exitDistance: this.world.exitDistance(this.player.position),

@@ -15,6 +15,16 @@ function startQA(mapId = 'interior') {
   qa.debugStart();
 }
 function framesQA(n) { for (let i = 0; i < n; i++) { qa.update(1 / 60); qa.input.endFrame(); } }
+for(const [id,frames] of [['drop',25],['insert',44]]) {
+  document.getElementById('verify-'+id).onclick=()=>{
+    startQA('meridian');
+    qa.player.ammo=4; qa.player.startReload();
+    framesQA(frames);
+    qa.state='paused';
+    qa.forceRender=true;
+    report.textContent='Reload · '+id;
+  };
+}
 function counterFiringQA() {
   startQA('hotel');qa.debugTeleport(2.1,0,32.8);qa.debugLook(.06,-.08);framesQA(90);
   requireQA(!qa.player.weaponObstructed && qa.player.weaponCompression>0,'close counter keeps a compact firing hold');
@@ -209,7 +219,14 @@ document.getElementById('verify-run').onclick = async () => {
     qa.input.mouse[0] = true; qa.input.mousePressed[0] = true;
     qa.player.fireCooldown = 0; framesQA(1); const ammo = qa.player.ammo; framesQA(120);
     requireQA(qa.player.ammo === ammo, 'held trigger'); qa.input.clear(); pass('held trigger fires once');
-    qa.input.pressed.add('KeyR'); framesQA(90); requireQA(qa.player.ammo === 12, 'reload'); pass('reload');
+    qa.input.pressed.add('KeyR'); framesQA(26);
+    const pose=qa.player.weapon.userData.reload;
+    requireQA(pose.active && pose.old.position.y<-.2 && !pose.fresh.visible,'outgoing magazine');
+    framesQA(19);
+    requireQA(pose.fresh.visible && !pose.old.visible && pose.hand.position.y<-.2,'incoming magazine');
+    framesQA(45);
+    requireQA(qa.player.ammo===12 && !pose.active && pose.old.visible && !pose.fresh.visible,'reload');
+    pass('reload: drop, new magazine, return');
     qa.debugNeutralizeAll(); framesQA(90);
     requireQA(qa.state === 'cleared' && !qa.ui.end.classList.contains('hidden'), 'victory'); pass('victory overlay');
     startQA(); qa.debugDamage('body'); qa.debugDamage('body'); requireQA(!qa.player.dead, 'critical');
@@ -320,6 +337,18 @@ document.getElementById('verify-run').onclick = async () => {
     blockedPeekQA(); pass('three blocked-peek cases: reposition, clear muzzle, finish body/body/head');
     bulletHolesQA(false); pass('persistent bullet holes from actual player and enemy shots');
     startQA('hotel'); requireQA(qa.effects.bulletHoles.length===0,'new run clears marks');
+    startQA('meridian');
+    qa.debugTeleport(24,6,-34); framesQA(2);
+    requireQA(qa.state==='playing','locked extraction');
+    qa.debugTeleport(25,3,-3); qa.input.keys.add('KeyF'); framesQA(125);
+    qa.debugDamage('head'); framesQA(120);
+    document.getElementById('checkpoint-button').click();
+    requireQA(qa.state==='playing' && qa.mission.completed.join('')==='B','restore relay checkpoint');
+    qa.debugTeleport(-25,3,-3); qa.input.keys.add('KeyF'); framesQA(125);
+    qa.debugTeleport(-24,6,-30); framesQA(245);
+    qa.debugTeleport(24,6,-34); framesQA(60);
+    requireQA(qa.state==='cleared' && qa.ui.endTitle.textContent==='SIGNAL SENT','relay exit');
+    pass('observatory: lock, sync, retry, summit and extraction');
     pass(`offline audio: ${await lowAudioQA()}`);
     startQA('hotel'); qa.debugTeleport(0,0,48); qa.debugLook(0,-0.02);
     qa.player.takeDamage=()=>false;

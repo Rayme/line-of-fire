@@ -13,13 +13,25 @@
 
 对于当前这种极简线条风格，**继续用 Three.js 基础几何体 + 代码建图，通常比导入 Blender 场景更快、更统一**。只有角色和场景开始追求写实细节时，才值得上外部资产。
 
+## 三章与任务
+
+章节顺序、标题、挑战与同步逻辑在 `src/mission.js`。天文台使用 `src/observatory.js` 创建，三个终端坐标、触发点、指引和灯环共享 `world.stations`。变动后运行 `npm test`，核对双向行走、两种同步顺序和死亡重试。新地图需要在 `src/world.js` 注册构造函数，并在标题导航中添加同名的 `data-map` 按钮。
+
 ## 人物外形从哪里改
 
 主要文件：`src/enemies.js`；胸廓造型和固定臂长的双关节解算在 `src/character-rig.js`。
 
 ### 快速换皮
 
-入口在 `Enemy.buildModel()`：
+入口在 `Enemy.buildModel()`。默认使用 `src/guards/masquerade.js`，三章各有独立的头饰、衣领与面具。调色看 `costumes`，局部形体看 `headdress`、`jacket` 和 `limbs`。用 `?guard=current` 或 `?guard=trench` 可在实战中对照旧造型。修改身形时还需校对 `src/guards/distance.js` 的远景关节尺寸和实例容量。
+
+### 线稿、环境与鉴赏室
+
+- `src/engraving.js` 的 `Etching` 把每个刚性部件合成表面、发光面和线稿，最多三个绘制对象。只描轮廓、折面和接缝。形体的 `box` 参数以中心为准，与 `World.addBox` 采用底面高度的习惯不同。
+- `src/vault.js`、`src/grand-hotel.js` 和 `src/celestial.js` 分别绘制三章的装饰层。装饰层不写入碰撞列表。挪动墙体或家具后要核对装饰、标牌和地面反光的位置。
+- `src/weapon-model.js` 和 `src/gloves.js` 绘制第一人称道具与手套。`src/showroom.js` 复用道具和服装的构建函数，使用独立的场景、相机与灯光。四个模型按需创建，切换时复用。
+
+内区材质和部件如下。
 
 - `suit`、`suitLight`：西装主体的颜色与材质。
 - `skin`：头部和手的颜色。

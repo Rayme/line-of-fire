@@ -69,14 +69,16 @@ export function build(kit) {
   const { RoundedBoxGeometry, addRimLight, mergeGeometries, mergeParts, enemy: e, variant, elite } = kit;
   const mat = (color, rim, extra) => addRimLight(new THREE.MeshStandardMaterial({
     color, roughness: 0.9, metalness: 0.02, flatShading: true, ...extra }), rim);
-  const coat = mat([0x222a35, 0x2a2a2e, 0x232d2e][variant], 0.3);
+  const observatory = e.world.id === 'meridian';
+  const cloth = observatory ? [0x183547, 0x173047, 0x462536] : [0x222a35, 0x2a2a2e, 0x232d2e];
+  const coat = mat(observatory && elite ? 0xc2b395 : cloth[variant], 0.3);
   const coatLight = mat([0x3a4759, 0x46464c, 0x3c4c4e][variant], 0.3);
   const trouser = mat(0x0e1116, 0.24);
   const glove = mat(0x0b0d10, 0.22);
   const hatMat = mat(0x0a0c10, 0.32);
   const skin = mat([0x6e6257, 0x756a5f, 0x62574d][variant], 0.14); // face kept in shade
   const lens = mat(0x04060a, 0.1, { roughness: 0.3, metalness: 0.6, emissive: 0x0a0f15 });
-  const trim = new THREE.MeshStandardMaterial({ color: 0x7a8490, roughness: 0.45, metalness: 0.65, flatShading: true });
+  const trim = new THREE.MeshStandardMaterial({ color: observatory ? 0xe7ab67 : 0x7a8490, roughness: 0.45, metalness: 0.65, flatShading: true });
   const red = new THREE.MeshBasicMaterial({ color: 0xff3048, toneMapped: false });
   const glint = new THREE.MeshBasicMaterial({ color: 0x9aa6b2, toneMapped: false });
   const edge = new THREE.LineBasicMaterial({ color: 0xb2bec7, transparent: true, opacity: 0.36, depthWrite: false });
@@ -226,6 +228,31 @@ export function build(kit) {
   shades.push([new THREE.BoxGeometry(0.019, 0.012, 0.016), 0, 0.034, -0.132]);
   addMesh(mergeParts(shades), lens, 0, 0, 0, null, e.headVisual, 1, false);
   detail(0.196, 0.005, 0.005, 0, 0.049, -0.1415, glint, e.headVisual);
+
+  if (observatory) {
+    // Segmented porcelain half-mask and ribbed brass gorget. Attachment to
+    // the face keeps its side facets tucked inside the existing cheek line.
+    const mask = solid([
+      oct(.061,.035,-.115,.46), oct(.105,.047,-.056,.35), oct(.116,.042,-.009,.34)
+    ]).translate(0,0,-.094);
+    const porcelain = mat(elite ? 0x151c27 : 0xcac4ac,.34);
+    addMesh(mask, porcelain, 0,0,0, edge, e.headVisual, 28);
+    const seams = [];
+    for(const side of [-1,1]) {
+      for(const x of [.023,.043,.063]) seams.push(new THREE.BoxGeometry(.005,.047,.009)
+        .rotateZ(-side*.22).translate(side*x,-.047,-.142));
+    }
+    addMesh(join(seams),trim,0,0,0,null,e.headVisual);
+    const insignia=[];
+    for(const side of [-1,1]) {
+      insignia.push(bevel(.166,.036,.176,.012).rotateZ(-side*.24).translate(side*.237,1.468,0));
+      for (let i=0;i<3;i++) insignia.push(new THREE.BoxGeometry(.068,.012,.014)
+        .rotateZ(side*.34).translate(side*.11,1.29+i*.028,-.165));
+    }
+    addMesh(join(insignia),trim,0,0,0,null);
+    const badge = new THREE.TorusGeometry(.035,.006,4,16);
+    addMesh(badge,glint,0,1.423,-.165,null);
+  }
 
   // The front panels ride on the thighs: each one tilts with its own leg, so
   // the coat opens when a knee comes forward and closes behind it.

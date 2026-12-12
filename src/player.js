@@ -1,9 +1,9 @@
+import { ReloadPose, reloadCues } from './reload.js';
 import * as THREE from 'three';
 import { peekOffset, sweepFraction } from './peek.js';
 import { buildSidearm } from './weapon-model.js';
 import { fitWeapon, fitReadyWeapon, viewmodelVolumes } from './weapon-collision.js';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { dressHands } from './gloves.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -28,84 +28,13 @@ function makeFlashTexture() {
   return tex;
 }
 
-// Gloved hands and sleeve, built from small rounded boxes in the sidearm's
-// local frame (before the 0.66 viewmodel scale) and merged into one mesh and
-// one edge object per hand. Every piece stays inside the three hand volumes
-// of weapon-collision.js, so the retraction fit still encloses what is drawn.
-// [w,h,d, x,y,z, rx,ry,rz, tone] — tone 0 glove, 1 sleeve, 2 cuff.
-const HAND_TONES = [0x12161c, 0x1a2029, 0x2b333e];
-const GRIP_SLANT = -0.22;
-const RIGHT_HAND = [
-  // palm behind the back strap, three fingers around the front strap
-  [0.1, 0.128, 0.05, 0.014, -0.153, 0.111, GRIP_SLANT, 0, 0, 0],
-  [0.109, 0.023, 0.03, 0.0115, -0.15, -0.0035, GRIP_SLANT, 0, 0, 0],
-  [0.109, 0.023, 0.03, 0.0115, -0.176, 0.0025, GRIP_SLANT, 0, 0, 0],
-  [0.109, 0.023, 0.03, 0.0115, -0.201, 0.008, GRIP_SLANT, 0, 0, 0],
-  // index finger: along the frame, then the pad on the trigger
-  [0.013, 0.022, 0.085, 0.0405, -0.078, 0.01, -0.05, 0, 0, 0],
-  [0.05, 0.022, 0.024, 0.018, -0.086, -0.064, 0, 0, 0, 0],
-  // thumb and its base along the left side of the frame
-  [0.014, 0.022, 0.085, -0.044, -0.066, 0.055, 0.05, 0, 0, 0],
-  [0.024, 0.04, 0.04, -0.036, -0.078, 0.095, 0, 0, 0, 0],
-  // wrist, cuff and forearm
-  [0.078, 0.04, 0.07, 0.018, -0.215, 0.122, -0.3, 0, 0, 0],
-  [0.094, 0.034, 0.094, 0.02, -0.236, 0.126, -0.34, 0, 0, 2],
-  [0.085, 0.19, 0.085, 0.02, -0.31, 0.15, -0.34, 0, 0, 1],
-];
-const LEFT_HAND = [
-  // back of the hand against the left side of the frame
-  [0.04, 0.097, 0.056, -0.062, -0.0935, 0.028, 0, 0, 0, 0],
-  // four fingers pointing forward along the trigger guard, tips turned in
-  [0.028, 0.0195, 0.076, -0.054, -0.0705, -0.039, 0, -0.1, 0, 0],
-  [0.028, 0.0195, 0.094, -0.054, -0.091, -0.048, 0, -0.1, 0, 0],
-  [0.028, 0.0195, 0.088, -0.054, -0.1115, -0.045, 0, -0.1, 0, 0],
-  [0.028, 0.0195, 0.07, -0.054, -0.132, -0.036, 0, -0.1, 0, 0],
-  // thumb forward along the frame
-  [0.016, 0.021, 0.1, -0.048, -0.049, -0.015, 0, 0, 0, 0],
-  // glove cuff closing the wrist end
-  [0.046, 0.09, 0.022, -0.064, -0.094, 0.046, 0, 0, 0, 2],
-];
-
-function buildHand(name, pieces, glove, edgeMat) {
-  const solids = [];
-  const lines = [];
-  const matrix = new THREE.Matrix4();
-  const rotation = new THREE.Quaternion();
-  const euler = new THREE.Euler();
-  for (const [w, h, d, x, y, z, rx, ry, rz, tone] of pieces) {
-    const geometry = new RoundedBoxGeometry(w, h, d, 1, Math.min(w, h, d) * 0.2);
-    const edges = new THREE.EdgesGeometry(geometry, 32);
-    matrix.compose(V(x, y, z), rotation.setFromEuler(euler.set(rx, ry, rz)), V(1, 1, 1));
-    geometry.applyMatrix4(matrix);
-    edges.applyMatrix4(matrix);
-    const color = new THREE.Color(HAND_TONES[tone]);
-    const colors = new Float32Array(geometry.attributes.position.count * 3);
-    for (let i = 0; i < colors.length; i += 3) color.toArray(colors, i);
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    solids.push(geometry);
-    lines.push(edges);
-  }
-  const mesh = new THREE.Mesh(mergeGeometries(solids), glove);
-  mesh.name = `${name}-hand`;
-  mesh.userData.pieces = pieces.length;
-  mesh.renderOrder = 20;
-  const line = new THREE.LineSegments(mergeGeometries(lines), edgeMat);
-  line.renderOrder = 21;
-  mesh.add(line);
-  solids.concat(lines).forEach(geometry => geometry.dispose());
-  return mesh;
-}
-
 // The first-person sidearm: pistol, both hands and the muzzle flash. Kept
 // free of Player state so the pose rig can be previewed in isolation.
 export function buildViewmodel() {
   const group = new THREE.Group();
   group.name = 'sidearm-viewmodel';
 
-  const glove = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.9, metalness: 0.02 });
-  const edgeDim = new THREE.LineBasicMaterial({ color: 0x7f8b96, transparent: true, opacity: 0.36 });
-
-  const pistol = buildSidearm({ closeUp: true });
+  const pistol = buildSidearm({ closeUp: true, animated: true });
   group.add(pistol);
   const slide = pistol.userData.slide;
   // The viewmodel is drawn in the world, so it must not throw a shadow of a
@@ -114,8 +43,7 @@ export function buildViewmodel() {
     if (mesh.isMesh) mesh.castShadow = false;
     if (mesh.isMesh || mesh.isLineSegments) mesh.renderOrder = mesh.isLineSegments ? 21 : 20;
   });
-  group.add(buildHand('right', RIGHT_HAND, glove, edgeDim));
-  group.add(buildHand('left', LEFT_HAND, glove, edgeDim));
+  const reload=new ReloadPose(group,dressHands(group),pistol.userData.magazine);
 
   // muzzle flash
   const flashMat = new THREE.SpriteMaterial({
@@ -139,7 +67,7 @@ export function buildViewmodel() {
   flashLight.position.copy(pistol.userData.muzzle);
   group.add(flashLight);
 
-  group.userData = { slide, flash, flashMat, flashLight, slideBaseZ: slide.position.z,
+  group.userData = { reload, slide, flash, flashMat, flashLight, slideBaseZ: slide.position.z,
     muzzle: pistol.userData.muzzle, ejection: pistol.userData.ejection };
   return group;
 }
@@ -307,6 +235,7 @@ export class Player {
     this.weaponReadyPosition.copy(this.weapon.position);
     this.weaponReadyRotation.copy(this.weapon.rotation);
     this.weapon.userData.slide.position.z = this.weapon.userData.slideBaseZ;
+    this.weapon.userData.reload.reset();
     this.weapon.userData.flashMat.opacity = 0;
     this.weapon.userData.flash.visible = false;
     this.weapon.userData.flashLight.intensity = 0;
@@ -529,7 +458,12 @@ export class Player {
 
     // ---- weapon state ----
     if (this.reloading) {
+      const before=this.reloadTimer;
       this.reloadTimer += dt;
+      for(const [phase,cue] of reloadCues) {
+        const at=phase*this.reloadDuration;
+        if(before<at && this.reloadTimer>=at) this.audio.reload(cue);
+      }
       if (this.reloadTimer >= this.reloadDuration) {
         this.reloading = false;
         this.reloadTimer = 0;
@@ -616,7 +550,6 @@ export class Player {
     const swayX = -this.lookSwayX * 0.022 * (1 - ads * 0.7);
     const swayY = this.lookSwayY * 0.018 * (1 - ads * 0.7);
     const sprintTilt = this.sprinting ? 1 : 0;
-    const reloadT = this.reloading ? Math.sin(Math.min(1, this.reloadTimer / this.reloadDuration) * Math.PI) : 0;
 
     const target = base.clone();
     // Hands extend with the pistol and the wrists cant around the corner.
@@ -624,13 +557,13 @@ export class Player {
     target.x += bobX + swayX + peek*0.055*(1-ads);
     target.y -= Math.abs(peek)*0.018*(1-ads);
     target.z -= Math.abs(peek)*0.045;
-    target.y += bobY + swayY - sprintTilt * 0.06 - reloadT * 0.15;
+    target.y += bobY + swayY - sprintTilt * 0.06;
     target.z += this.recoil * 0.085 + sprintTilt * 0.035;
 
     this.weapon.position.lerp(target, 1 - Math.exp(-18 * dt));
-    this.weapon.rotation.x = damp(this.weapon.rotation.x, 0.012 + this.recoil * 0.1 - sprintTilt * 0.22 + reloadT * 0.42, 16, dt);
+    this.weapon.rotation.x = damp(this.weapon.rotation.x, 0.012 + this.recoil * 0.1 - sprintTilt * 0.22, 16, dt);
     this.weapon.rotation.y = damp(this.weapon.rotation.y, 0.18 * (1 - ads) + this.lookSwayX * 0.028 + (this.sprinting ? 0.24 : 0), 13, dt);
-    this.weapon.rotation.z = damp(this.weapon.rotation.z, 0.006 - sprintTilt * 0.18 + reloadT * 0.32 + this.lookSwayX * 0.015 - peek*0.14*(1-ads*0.4), 11, dt);
+    this.weapon.rotation.z = damp(this.weapon.rotation.z, 0.006 - sprintTilt * 0.18 + this.lookSwayX * 0.015 - peek*0.14*(1-ads*0.4), 11, dt);
     // Keep the red dot on the camera's aim axis while the wrists cant in ADS.
     const dot=V(0,0.148,0.064).multiplyScalar(0.66).applyEuler(this.weapon.rotation);
     this.weapon.position.x=THREE.MathUtils.lerp(this.weapon.position.x,-dot.x,ads);
@@ -640,16 +573,24 @@ export class Player {
     this.weapon.userData.slide.position.z = slideBase + this.recoil * 0.045;
     this.weaponReadyPosition.copy(this.weapon.position);
     this.weaponReadyRotation.copy(this.weapon.rotation);
-    this.fitWeaponPose(dt);
+    const pose=this.weapon.userData.reload;
+    if(this.reloading) {
+      pose.sample(this.reloadTimer/this.reloadDuration,this.weaponReadyPosition,this.weaponReadyRotation);
+      this.fitWeaponPose(dt,pose.position,pose.rotation);
+    } else {
+      if(pose.active) pose.reset();
+      this.fitWeaponPose(dt);
+    }
+    if(this.weapon.visible) pose.sleeves(this.weapon);
   }
 
-  fitWeaponPose(dt=0) {
-    const compact=this.weaponReadyPosition.clone();
+  fitWeaponPose(dt=0,position=this.weaponReadyPosition,rotation=this.weaponReadyRotation) {
+    const compact=position.clone();
     compact.x*=1-.55*(1-this.adsT);
     compact.y+=.13*(1-this.adsT);
     compact.z+=.15;
     const ready=fitReadyWeapon(this.world,this.weapon,viewmodelVolumes,this.getEyePosition(),
-      this.weaponReadyPosition,this.weaponReadyRotation,compact,this.weaponCompression,dt);
+      position,rotation,compact,this.weaponCompression,dt);
     this.weaponCompression=ready.amount;
     if(ready.clear) {
       this.weaponRetraction=0;
@@ -659,7 +600,7 @@ export class Player {
       return;
     }
     const result=fitWeapon(this.world,this.weapon,viewmodelVolumes,this.getEyePosition(),
-      this.weaponReadyPosition,this.weaponReadyRotation,
+      position,rotation,
       V(0,-0.14,-0.08),new THREE.Euler(-1.12,0,this.peekAmount*-0.08),this.weaponRetraction,dt);
     this.weaponRetraction=result.amount;
     this.weaponObstructed=result.hidden || result.amount>0.025;
@@ -780,7 +721,7 @@ export class Player {
     if (this.reloading || this.dead || this.ammo >= this.magSize) return;
     this.reloading = true;
     this.reloadTimer = 0;
-    this.audio.reload();
+    this.audio.reload('start');
     this.callbacks.onReloadStart();
     this.ui.setAmmo(this.ammo, { reloading: true, progress: 0 });
   }
@@ -835,6 +776,7 @@ export class Player {
     this.deathCause = cause;
     this.deathTimer = 0;
     this.reloading = false;
+    this.weapon.userData.reload.reset();
     this.aiming = false;
     this.audio.death();
     this.callbacks.onDeath(cause);

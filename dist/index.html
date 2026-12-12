@@ -35,6 +35,9 @@
         </div>
       </div>
 
+      <div id="run-clock"></div>
+      <div id="bearings" class="hidden"><span></span><span></span></div>
+      <div id="link-hint" class="hidden"><strong></strong><i></i></div>
       <div id="upper-feed" aria-hidden="true"></div>
 
       <div id="crosshair" aria-hidden="true">
@@ -81,61 +84,85 @@
     </section>
 
     <!-- ===================== MAIN MENU ===================== -->
+    <section id="showroom" class="hidden" aria-label="模型鉴赏">
+      <div id="show-stage"></div>
+      <header>
+        <span>LINE OF FIRE　 /　 模型鉴赏</span>
+        <button type="button" id="show-close">返回　 Esc</button>
+      </header>
+      <div class="show-title" aria-live="polite">
+        <small id="show-index"></small>
+        <h2 id="show-name"></h2>
+        <span id="show-caption"></span>
+      </div>
+      <footer>
+        <span>拖动旋转　·　滚轮缩放</span>
+        <div>
+          <button type="button" id="show-prev" aria-label="上一件">←</button>
+          <button type="button" id="show-spin"></button>
+          <button type="button" id="show-zoom"></button>
+          <button type="button" id="show-next" aria-label="下一件">→</button>
+        </div>
+      </footer>
+    </section>
+
     <section id="menu" class="screen">
       <div class="menu-shade"></div>
       <div class="menu-frame">
         <header class="menu-header">
-          <span>LINE OF FIRE</span>
-          <span class="header-center">A MINIMALIST FIRST-PERSON SHOOTER</span>
-          <label class="map-picker">关卡 <select id="map-select" aria-label="选择地图"><option value="hotel">酒店回廊 · 抵达出口</option><option value="interior">内区 · 清场训练</option></select></label>
+          <span class="brand"><i></i> LINE OF FIRE <small> / 夜行档案</small></span>
+          <div class="utilities">
+            <button id="show-models" type="button" aria-controls="showroom">模型鉴赏</button>
+            <button id="help-toggle" type="button" aria-controls="help">操作说明</button>
+            <label>画质 <select id="quality" aria-label="画质">
+              <option value="auto">自动</option><option value="high">精细</option><option value="low">流畅</option>
+            </select></label>
+          </div>
         </header>
-
         <div class="menu-main">
-          <div class="menu-kicker"><span></span> ONE MAN. ONE PISTOL. ONE FLOOR.</div>
-          <h1>LINE<br /><span>OF FIRE</span></h1>
-          <p class="tagline" id="mission-tagline">酒店回廊。只有一条出路。<br />沿红色地毯推进，抵达安全出口。</p>
-
+          <div class="menu-kicker"><span></span><b id="case-label"></b></div>
+          <h1>LINE<br/>OF <em>FIRE</em></h1>
+          <div class="case-name"><strong id="case-name"></strong><span id="case-mode"></span></div>
+          <p class="tagline" id="mission-tagline"></p>
+          <div id="challenges" aria-label="本章挑战"></div>
           <button id="start-button" class="primary-button" type="button">
-            <span class="button-index">01</span>
-            <span class="button-copy">进入内区<em>ENTER THE INTERIOR</em></span>
+            <span class="button-copy">开始任务</span>
             <span class="button-arrow">→</span>
           </button>
-
-          <div class="briefing">
-            <div class="brief-cell">
-              <label>目标 / OBJECTIVE</label>
-              <p id="briefing-objective">抵达安全出口即可获胜，无需清除所有敌人。</p>
-            </div>
-            <div class="brief-cell">
-              <label>伤害 / DAMAGE</label>
-              <p>双方头部一击致命。躯干第三枪倒地。</p>
-            </div>
-            <div class="brief-cell alert-cell">
-              <label>警告 / DOCTRINE</label>
-              <p>敌人执行莫桑比克射击法：两枪躯干，一枪头。</p>
-            </div>
-          </div>
-
-          <div class="controls-strip">
-            <div><kbd>W A S D</kbd><span>移动</span></div>
-            <div><kbd>鼠标</kbd><span>瞄准</span></div>
-            <div><kbd>左键</kbd><span>单发射击</span></div>
-            <div><kbd>右键</kbd><span>瞄准</span></div>
-            <div><kbd>SHIFT</kbd><span>冲刺</span></div>
-            <div><kbd>空格</kbd><span>跳跃</span></div>
-            <div><kbd>C</kbd><span>蹲伏</span></div>
-            <div><kbd>Q / E</kbd><span>左右探身</span></div>
-            <div><kbd>R</kbd><span>换弹</span></div>
-          </div>
         </div>
-
-        <footer class="menu-footer">
-          <span>点击进入后浏览器会锁定鼠标</span>
-          <span>MOUSE + KEYBOARD REQUIRED</span>
-          <span>ESC TO PAUSE</span>
-        </footer>
+        <div class="chapter-head"><span>选择章节</span><span id="record"></span></div>
+        <nav id="map-select" aria-label="选择章节">
+          <button type="button" data-map="interior">
+            <svg viewBox="0 0 90 54" aria-hidden="true"><path d="M7 44V17L38 5l44 12v27L42 51Z M7 17l35 12 40-12M42 29v22M38 5v13l-16 6v8l20 7 21-6V23 M22 32l-12 6m53-5 19 5 M24 47v-7l7 2v6"/></svg>
+            <span><small>01 &nbsp; THE INTERIOR</small>内区</span>
+          </button>
+          <button type="button" data-map="hotel">
+            <svg viewBox="0 0 90 54" aria-hidden="true"><path d="M8 48 27 38H63L82 48M8 6l19 9h36l19-9M27 38V15m36 0v23M37 38V21h16v17M45 21v17M13 45V16l8 3v22m56 4V16l-8 3v22M27 6l8 5h20l8-5M26 48l10-7h18l10 7Z"/></svg>
+            <span><small>02 &nbsp; HOTEL CORRIDORS</small>酒店回廊</span>
+          </button>
+          <button type="button" data-map="meridian">
+            <svg viewBox="0 0 90 54" aria-hidden="true"><circle cx="45" cy="26" r="21"/><circle cx="45" cy="26" r="7"/><ellipse cx="45" cy="26" rx="36" ry="9" transform="rotate(-25 45 26)"/><ellipse cx="45" cy="26" rx="10" ry="24" transform="rotate(-28 45 26)"/><path d="M22 50h46M45 1v7M45 44v6"/></svg>
+            <span><small>03 &nbsp; MERIDIAN</small>子午线天文台</span>
+          </button>
+        </nav>
+        <dialog id="help" class="panel">
+          <div class="panel-kicker">FIELD MANUAL</div>
+          <h2>操作说明</h2>
+          <p>头部一击致命，躯干第三次受击倒下。注意红色瞄准线和呼吸变化。</p>
+          <div class="controls-strip">
+            <div><kbd>W A S D</kbd>移动</div><div><kbd>SHIFT</kbd>冲刺</div>
+            <div><kbd>空格</kbd>跳跃</div><div><kbd>C</kbd>下蹲</div>
+            <div><kbd>Q / E</kbd>探身</div><div><kbd>左键</kbd>射击</div>
+            <div><kbd>右键</kbd>瞄准</div><div><kbd>R</kbd>换弹</div>
+            <div><kbd>F</kbd>按住同步</div><div><kbd>M</kbd>静音</div>
+            <div><kbd>ESC</kbd>暂停</div><div><kbd>F3</kbd>性能统计</div>
+          </div>
+          <p>检查点仅在本局有效。重开或返回标题将丢弃进度。各章节单独记录无续关的最佳时间和挑战。不同挑战可分多局完成。</p>
+          <form method="dialog"><button class="ghost-button">返回 / ESC</button></form>
+        </dialog>
       </div>
     </section>
+
 
     <!-- ===================== PAUSE ===================== -->
     <section id="pause" class="screen overlay-screen hidden">
@@ -151,7 +178,7 @@
           <button id="pause-menu-button" class="ghost-button" type="button">返回标题 / TITLE</button>
         </div>
         <div class="pause-controls">
-          <span>WASD 移动</span><span>左键 射击</span><span>右键 瞄准</span><span>R 换弹</span><span>SHIFT 冲刺</span><span>C 蹲伏</span><span>Q / E 左右探身</span>
+          <span>F 同步</span><span>WASD 移动</span><span>左键 射击</span><span>右键 瞄准</span><span>R 换弹</span><span>SHIFT 冲刺</span><span>C 蹲伏</span><span>Q / E 左右探身</span>
         </div>
       </div>
     </section>
@@ -162,6 +189,7 @@
         <div id="end-kicker" class="panel-kicker">MISSION REPORT</div>
         <h2 id="end-title">FLOOR CLEARED</h2>
         <p id="end-copy" class="panel-copy"></p>
+        <p id="awards"></p>
         <div class="end-stats">
           <div><label>TIME</label><strong id="stat-time">--:--</strong></div>
           <div><label>ACCURACY</label><strong id="stat-accuracy">--%</strong></div>
@@ -169,6 +197,8 @@
           <div><label>NEUTRALIZED</label><strong id="stat-kills">--</strong></div>
         </div>
         <div class="panel-actions horizontal">
+          <button id="checkpoint-button" class="ghost-button hidden" type="button">从检查点继续</button>
+          <button id="next-button" class="ghost-button hidden" type="button">下一章 →</button>
           <button id="restart-button" class="primary-button compact" type="button">
             <span class="button-copy">再试一次<em>RUN IT AGAIN</em></span><span class="button-arrow">→</span>
           </button>
@@ -177,6 +207,7 @@
       </div>
     </section>
 
+    <output id="performance" hidden></output>
     <div id="boot-error" class="hidden"></div>
   </div>
 

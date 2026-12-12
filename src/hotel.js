@@ -1,3 +1,4 @@
+import { grandHotel } from './grand-hotel.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -30,15 +31,16 @@ export function buildHotel(w) {
     elevated:floor>0, elite:i===9, aggression:1,
   }));
   // Hotel materials are scoped to this World instance; the training map keeps its palette.
-  w.materials.concrete.color.setHex(0x555962);
+  w.materials.concrete.color.setHex(0x3a424c);
   w.materials.concreteLight.color.setHex(0x777777);
   // Same edge-line depth bias as the shared world materials (see createMaterials).
   const bias={polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1};
   const std = color => new THREE.MeshStandardMaterial({color,roughness:0.9,...bias});
+  w.materials.sconce = new THREE.MeshBasicMaterial({color:0xffd19a,toneMapped:false});
+  w.materials.lacquer = std(0x17252f);
   w.materials.carpet = std(0xffffff);
-  w.materials.ceiling = std(0xdcd7cc);
+  w.materials.ceiling = std(0x837671);
   w.materials.linen = std(0xe4dfd1);
-  w.materials.duvet = std(0x576c7d);
   w.materials.brass = std(0xa79777);
   w.materials.roomRug = std(0x44343d);
   w.materials.wood = new THREE.MeshStandardMaterial({color:0x342c2c,roughness:0.8,...bias});
@@ -127,6 +129,12 @@ export function buildHotel(w) {
   const lamp = (x,y,z,lit=true) => {
     w.addBox({x,z,y,w:1.7,d:0.28,h:0.055,material:'light',edge:null,collide:false,bullet:false,shadow:false});
     lamps.push([x,y,z]);
+    for (const side of [-1,1]) {
+      detail(x+side*.88,z,.07,.37,y-.025,.115,'brass');
+      detail(x,z+side*.19,1.86,.032,y-.018,.082,'brass');
+      detail(x,z+side*.32,2.21,.036,y+.065,.042,'wood');
+      for(let i=0;i<4;i++) detail(x+side*(.97+i*.1),z,.055,.59-i*.11,y+.014,.046,'brass');
+    }
     // Hang the light well below the fixture. A point light 0.47 m under the
     // ceiling burns a pure white hot spot into it; from 1.35 m the ceiling stays
     // bright but keeps its tone and the room reads more evenly.
@@ -137,14 +145,11 @@ export function buildHotel(w) {
     box('hotel-bed-base',bx,z+0.6,2.1,2.85,y,0.35,'wood',1);
     box('hotel-mattress',bx,z+0.6,2.12,2.85,y+0.35,0.25,'linen');
     box('hotel-headboard',bx,z+2.18,2.4,0.13,y,1.25,'wood',1);
-    detail(bx,z+0.2,2.14,2.0,y+0.6,0.12,'duvet');
-    detail(bx,z-0.35,2.15,0.32,y+0.725,0.02,'brass');
-    for(const px of [-0.51,0.51]) detail(bx+px,z+1.55,0.86,0.55,y+0.6,0.15,'linen');
     for(const px of [-1.5,1.5]) {
       box('guest-bedside-table',bx+px,z+1.75,0.55,0.65,y,0.53,'wood',1);
       detail(bx+px,z+1.75,0.21,0.2,y+0.53,0.04,'brass');
       detail(bx+px,z+1.75,0.05,0.05,y+0.57,0.25,'brass');
-      detail(bx+px,z+1.75,0.3,0.3,y+0.82,0.25,'light');
+      detail(bx+px,z+1.75,0.23,0.23,y+0.82,0.17,'light');
     }
     box('guest-wardrobe',cx-side*1.65,z-2.05,1.15,1.45,y,2.4,'wood',1);
     for(const dx of [-0.28,0.28]) detail(cx-side*1.65+dx,z-1.31,0.018,0.025,y+0.9,0.42,'brass');
@@ -170,7 +175,26 @@ export function buildHotel(w) {
     roof(cx,z,6,6,y+3.6);
     furnishings(cx,z,y,side);
     w.addSign(String(number),'GUEST SUITE',v(hallX-side*0.2,y+2.95,z),[1.7,0.42],side>0?-Math.PI/2:Math.PI/2);
-    w.addAccent(hallX-side*0.19,y+1.25,z+1.4,0.025,2.4,0.035,'redSoft');
+    // Stepped jambs, fluted wall sconces and a fan-shaped lintel inlay.
+    // All suites share the same instanced brass, opal and lacquer batches.
+    const face = hallX-side*.2;
+    for (const end of [-1,1]) {
+      const edge=z+end*1.5;
+      detail(face,edge,.065,.2,y,2.72,'lacquer');
+      for (const offset of [-.07,.055]) detail(face-side*.04,edge+offset,.018,.018,y,2.72,'brass');
+      const lightZ=z+end*1.96;
+      detail(face,lightZ,.07,.29,y+1.15,1.28,'lacquer');
+      for(let i=-2;i<=2;i++) {
+        const inset=.07*Math.abs(i);
+        detail(face-side*.068,lightZ+i*.054,.08,.044,y+1.32+inset,.94-inset*2,'sconce');
+        detail(face-side*.11,lightZ+i*.054,.012,.012,y+1.23+inset,1.12-inset*2,'brass');
+      }
+      for (let i=0;i<6;i++) {
+        detail(face,z+end*(.91+i*.119),.036,.062,y+2.74,.62-i*.075,'brass');
+      }
+    }
+    detail(face,z,.08,3.2,y+2.61,.08,'brass');
+    detail(face,z,.05,3.25,y+3.45,.036,'sconce');
     nav(hallX+side*2,y,z); nav(hallX-side*0.7,y,z); nav(hallX+side*0.7,y,z);
   };
   // Segment corridor side walls around the room door openings.
@@ -198,6 +222,11 @@ export function buildHotel(w) {
   carpet(2.5,57.5,1.2,8.5,0);
   w.addSign('900','GUEST SUITE',v(0.1,2.9,51.78),[1.6,0.42],Math.PI);
   lamp(0,3.25,57);
+  // Lacquer backing for the sunrise mural on the partition visible from room 900.
+  detail(-1.68,54.2,5.46,.052,.18,3.24,'lacquer');
+  for(const side of [-1,1]) {
+    detail(-1.68,54.24,5.39,.04,1.78+side*1.52,.028,'brass');
+  }
   nav(2,0,52.5); nav(2,0,55); nav(2,0,58);
 
   roof(0,33,6,38,3.6); roof(3,14,12,8,3.6);
@@ -296,6 +325,7 @@ export function buildHotel(w) {
   for(const z of [48,38,28]) {
     for(const x of [-2.77,2.77]) box('wall-panel',x,z,0.025,3.8,0.3,1.8,'wood');
   }
+  grandHotel(w);
   w.route.forEach(p => { if(clearFloorPoint(p)) nav(p.x,p.y,p.z); });
   for(const z of [44,34,24]) nav(0,0,z);
   for(const z of [0,-12,-24]) nav(12,3,z);
