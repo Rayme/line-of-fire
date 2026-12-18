@@ -21,6 +21,9 @@ export function buildEndless(w) {
   w.menuCamera = { x: -9.8, y: 5.4, z: 12.2, tx: 1.2, ty: 1.9, tz: -2.2 };
   w.arenaZone = [-14, 14, -14, 14];
   w.maxGuards = 24;
+  // The Pit is a survival mode: double the player's torso-hit limit there.
+  // Headshots stay instant via Player.takeDamage().
+  w.playerBodyHits = 6;
   w.encounter = {
     acquire: 18, track: 21, falloffStart: 9, maxSpreadFactor: 3,
     hearing: { gunshot: 18, combat: 12 },

@@ -930,6 +930,25 @@ check('endless pit keeps spawn points, the opening cast and the floor lattice le
     assert.ok(!pit.lineOfSight(eye,v(spec.x,1.66,spec.z)),spec.id+' visible from spawn');
   }
 });
+check('The Pit doubles the player torso-hit limit while headshots stay lethal',()=>{
+  const before=player.world;
+  player.world=pit; reset(0,0,13);
+  for(let i=0;i<3;i++){ player.takeDamage('body'); assert.equal(player.dead,false); assert.equal(player.woundLevel,1); }
+  player.takeDamage('body'); assert.equal(player.woundLevel,2);
+  player.takeDamage('body'); assert.equal(player.dead,false);
+  assert.equal(player.bodyHits,5);
+  player.takeDamage('body'); assert.equal(player.dead,true);
+  assert.equal(player.deathCause,'body');
+  player.world=pit; reset(0,0,13); player.takeDamage('head');
+  assert.equal(player.dead,true);
+  assert.equal(player.deathCause,'head');
+  // Story chapters keep the original three torso hits.
+  player.world=world; reset(0,0,20);
+  player.takeDamage('body'); assert.equal(player.dead,false);
+  player.takeDamage('body'); assert.equal(player.woundLevel,2); assert.equal(player.dead,false);
+  player.takeDamage('body'); assert.equal(player.dead,true);
+  player.world=before; reset(0,0,20);
+});
 check('the pit disposes and rebuilds cleanly in another scene',()=>{
   const again=new THREE.Scene();
   const rebuilt=new World(again,'endless');

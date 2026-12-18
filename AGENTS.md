@@ -59,7 +59,7 @@ Do not break these when changing art or layout:
 
 1. **No health bar.** Player condition is communicated through screen effects, movement, breathing, and heartbeat.
 2. **Headshot = instant death** for player and enemies.
-3. **Three torso hits incapacitate an enemy.** Earlier torso hits stagger it. The player becomes critical after two torso hits and dies on the third. Both use three torso hits and one headshot as requested.
+3. **Three torso hits incapacitate an enemy.** Earlier torso hits stagger it. In story chapters the player becomes critical after two torso hits and dies on the third. In 深井 (endless) the player's torso threshold is doubled: 1–3 hits wounded, 4–5 critical, 6 down (`world.playerBodyHits = 6`); a headshot still kills in one in every mode. Enemies always keep three torso hits and one headshot.
 4. **Enemies use the Mozambique drill:** body, body, head. Preserve the red aim laser and its switch toward the head on the final shot.
 5. **Player/enemy hitboxes are invisible proxies.** In `src/enemies.js`, `addHit(...)`, `getHeadSphere()`, and `getChestPoint()` must match the visible model. The head hitbox currently sits at about `y = 1.66`.
 6. **Map helper units:** in `World.addBox`, `x`/`z` are the center and `y` is the bottom, not the center. Player `stepHeight` is `0.44`.

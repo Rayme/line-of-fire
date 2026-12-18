@@ -35,6 +35,7 @@
 - `w.spawnPoints`：12 个 `{x, z, heading}` 增援点，必须全在 `w.arenaZone` 内且 `clearPosition(w, point, 0.4)` 为真；`heading` 让守卫面向场内，通常为 `Math.atan2(x, z)`。开局 `w.enemySpecs` 三名守卫（`E-01`–`E-03`）应藏在掩体/屏风后，从出生眼位看不到。
 - `w.arenaZone = [-14, 14, -14, 14]` 是敌人活动和寻路范围；`w.navigationNodes` 用 2.4 米网格加全部增援点，`World` 构造末尾会过滤不可站立节点并连边。新增掩体后要确认增援点与网格仍能连通。
 - `w.maxGuards = 24`：给 `DistantCast` 的实例容量；存活上限由 director 控制在 8 以内，但尸体在清理前也占容量。增援点、开局守卫、纸鹤点（`src/folds.js` 的 `collection.endless`）、`w.menuCamera` 是这一张地图的入口数据。
+- `w.playerBodyHits = 6`：玩家躯干要中多少枪才倒下；`Player.takeDamage()` 读取 `world.playerBodyHits`，未设置的四章回退为 3。深井的 6 枪对应 1–3 枪受伤、4–5 枪重伤、第 6 枪死亡（`criticalAt = ceil(limit * 2 / 3)`）；头部中枪在任何模式都是一枪致命。改这个值会直接改变深井难度，记得同步改 `test/regression.js` 的「The Pit doubles the player torso-hit limit...」和 README 战斗规则。
 
 增援规则（改平衡先看这里）：
 

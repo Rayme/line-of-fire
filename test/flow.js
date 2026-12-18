@@ -449,6 +449,17 @@ assert.equal(g.checkpoint,null);
 assert.equal(g.assisted,false);
 assert.equal(g.endless.debugState.cap,4);
 
+// The Pit doubles the player's torso-hit limit; a headshot still ends any run.
+g.debugNoAI=true;
+for(let i=0;i<5;i++){ g.debugDamage('body'); assert.equal(g.player.dead,false); }
+assert.equal(g.player.woundLevel,2);
+assert.equal(g.player.bodyHits,5);
+assert.equal(g.state,'playing');
+g.debugDamage('body');
+assert.equal(g.player.dead,true);
+assert.equal(g.player.deathCause,'body');
+assert.equal(g.state,'dying');
+
 // With localStorage unavailable the page keeps the best in memory.
 const savedStorage=globalThis.localStorage;
 globalThis.localStorage={getItem(){throw new Error('blocked');},setItem(){throw new Error('blocked');}};

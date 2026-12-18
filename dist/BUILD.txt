@@ -1,4 +1,4 @@
 LINE OF FIRE
-built: 2026-12-18T06:23:28.104Z
+built: 2026-12-18T09:13:28.769Z
 mode: release
 three.js: bundled

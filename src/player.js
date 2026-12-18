@@ -748,8 +748,13 @@ export class Player {
   takeDamage(part, source = null) {
     if (this.dead) return false;
     this.lastDamageSource = source;
+    // Story chapters use the original three torso hits. An objective may
+    // override the threshold (The Pit doubles it to six); headshots are still
+    // instant in every mode.
+    const torsoLimit = Math.max(1, Number(this.world?.playerBodyHits) || 3);
+    const criticalAt = Math.max(1, Math.ceil(torsoLimit * 2 / 3));
     if (part === 'head') {
-      this.bodyHits = 3;
+      this.bodyHits = torsoLimit;
       this.woundLevel = 2;
       this.die('head');
       return true;
@@ -769,7 +774,7 @@ export class Player {
     }
 
     this.bodyHits++;
-    const level = this.bodyHits >= 3 ? 3 : this.bodyHits === 2 ? 2 : 1;
+    const level = this.bodyHits >= torsoLimit ? 3 : this.bodyHits >= criticalAt ? 2 : 1;
     this.woundLevel = Math.min(2, level);
     this.wounded = true;
     this.shake = Math.min(1.4, this.shake + (level >= 2 ? 1.25 : 0.75));
