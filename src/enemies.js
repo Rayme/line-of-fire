@@ -1205,7 +1205,10 @@ export class EnemyManager {
     this.bursts = null;
     this.flash = new THREE.PointLight(0xffc47d, 0, 6, 2);
     this.scene.add(this.flash);
-    this.distant = new DistantCast(scene, (world.enemySpecs || ENEMY_SPECS).length);
+    // Fixed-cast chapters size the instanced far cast to their roster. The
+    // endless arena reserves a taller roster because it spawns guards live.
+    this.capacity = world.maxGuards || (world.enemySpecs || ENEMY_SPECS).length;
+    this.distant = new DistantCast(scene, this.capacity);
     this.build();
   }
 
@@ -1231,17 +1234,38 @@ export class EnemyManager {
     this.bursts.spawn(position);
   }
 
+  create(spec) {
+    return new Enemy(spec, {
+      scene: this.scene,
+      world: this.world,
+      player: this.player,
+      callbacks: this.callbacks,
+      manager: this,
+    });
+  }
+
   build(cleared) {
     for (const spec of this.world.enemySpecs || ENEMY_SPECS) {
       if (cleared?.includes(spec.id)) continue;
-      this.enemies.push(new Enemy(spec, {
-        scene: this.scene,
-        world: this.world,
-        player: this.player,
-        callbacks: this.callbacks,
-        manager: this,
-      }));
+      this.enemies.push(this.create(spec));
     }
+  }
+
+  // Live reinforcement used by the endless arena. Fixed-cast maps never call
+  // this; they keep their original build-once lifecycle.
+  spawn(spec) {
+    if (!spec || this.enemies.length >= this.capacity) return null;
+    const enemy = this.create(spec);
+    this.enemies.push(enemy);
+    return enemy;
+  }
+
+  remove(enemy) {
+    const index = this.enemies.indexOf(enemy);
+    if (index < 0) return false;
+    this.enemies.splice(index, 1);
+    enemy.dispose();
+    return true;
   }
 
   reset(cleared = []) {

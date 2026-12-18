@@ -3,7 +3,8 @@ import { Shoulder } from './shoulder.js';
 import { Showroom } from './showroom.js';
 import * as THREE from 'three';
 import { createWorld } from './world.js';
-import { Mission, chapters, formatTime, bestTime, badges } from './mission.js';
+import { Mission, chapters, maps, formatTime, bestTime, badges, endlessRecord } from './mission.js';
+import { EndlessDirector } from './endless.js';
 import { Input } from './input.js';
 import { AudioEngine } from './audio.js';
 import { Effects } from './effects.js';
@@ -64,6 +65,7 @@ class Game {
     this.stats = this.freshStats();
     this.enemies = null;
     this.player = null;
+    this.endless = null;
 
     this.shoulder=new Shoulder();
     this.album=new Album();
@@ -237,6 +239,7 @@ class Game {
     this.player.shotsFired = this.stats.shots;
     this.runTime = saved?.time || 0;
     this.assisted = !!saved;
+    this.endless = this.world.objective === 'endless' ? new EndlessDirector(this) : null;
     this.contactNotified = false;
     this.globalAlertPlayed = false;
     this.intentionalUnlock = false;
@@ -275,6 +278,7 @@ class Game {
     // here would construct and dispose all enemies twice.
     if (resetEnemies) this.enemies.reset();
     this.checkpoint = null;
+    this.endless = null;
     this.mission = new Mission(this.world);
     this.ui.setMission(this.world, this.enemies.total);
     this.album.sync(this);
@@ -287,7 +291,7 @@ class Game {
   }
 
   changeMap(id) {
-    if (!chapters.includes(id) || id === this.world.id) return;
+    if (!maps.includes(id) || id === this.world.id) return;
     this.state = 'menu'; this.input.enabled = false; this.input.clear(); this.releaseLock();
     this.effects.clear(); this.enemies.dispose(); this.world.dispose();
     this.world = createWorld(this.scene, id); this.player.world = this.world;
@@ -312,7 +316,7 @@ class Game {
       };
       this.ui.toast(point.key+'  ·  已保存检查点');
     }
-    this.ui.guidance(this.mission, this.player, this.runTime);
+    this.ui.guidance(this.mission, this.player, this.runTime, this.stats);
   }
 
   checkObjective() {
@@ -381,14 +385,22 @@ class Game {
     this.forceRender = true;
     this.releaseLock();
     const accuracy = this.stats.shots > 0 ? Math.round((this.stats.hits / this.stats.shots) * 100) : 0;
-    const eligible = victory && !this.assisted && !this.debugNoAI;
-    const best = bestTime(this.world.id, eligible ? this.runTime : null);
+    const endlessMode = this.world.objective === 'endless';
+    // An endless run ends in death, but it is still a complete, unassisted run:
+    // it may write records and challenges even though victory is false.
+    const eligible = (endlessMode || victory) && !this.assisted && !this.debugNoAI;
+    const best = victory ? bestTime(this.world.id, eligible ? this.runTime : null) : null;
+    const record = endlessMode ? endlessRecord(eligible ? { kills: this.stats.kills, time: this.runTime } : null) : null;
     const awards = badges(this.world.id, eligible ? {
       ...this.stats, time:this.runTime, wounded:this.player.wounded, first:this.mission.completed[0]
     } : null);
     this.ui.showEnd({
       victory, best, awards, assisted:this.assisted, retry:!!this.checkpoint,
       reason: this.player.deathCause,
+      endless: endlessMode ? {
+        kills: this.stats.kills, time: this.runTime, record,
+        newBest: record?.newBest || { kills:false, time:false },
+      } : null,
       stats: {
         time: formatTime(this.runTime),
         accuracy: `${accuracy}%`,
@@ -429,7 +441,9 @@ class Game {
     this.player.shake = Math.min(1, this.player.shake + 0.08);
     if (remaining === 0 && this.state === 'playing') {
       if (this.world.objective === 'eliminate') this.beginVictory();
-      else this.ui.toast(this.world.objective !== 'escape' ? '威胁已解除 · 继续任务' : '威胁已解除，继续前往安全出口');
+      else if (this.world.objective === 'endless') {
+        // The director fills the empty slot on the next frame; stay quiet.
+      } else this.ui.toast(this.world.objective !== 'escape' ? '威胁已解除 · 继续任务' : '威胁已解除，继续前往安全出口');
     }
   }
 
@@ -550,6 +564,14 @@ class Game {
       this.camera.position.set(1.5 + Math.sin(this.menuTime * 0.1) * 0.1, 1.8, 60.5);
       this.camera.rotation.order = 'YXZ'; this.camera.lookAt(-2,1.25,56.5); return;
     }
+    if (this.world.id === 'endless') {
+      const c = this.world.menuCamera || { x: 10.5, y: 5.6, z: 12.4, tx: 0, ty: 2.1, tz: 0 };
+      const drift = Math.sin(this.menuTime * .085) * .55;
+      this.camera.position.set(c.x + drift, c.y + Math.sin(this.menuTime * .06) * .12, c.z);
+      this.camera.rotation.order = 'YXZ';
+      this.camera.lookAt(c.tx, c.ty, c.tz);
+      return;
+    }
     this.camera.position.set(3.4 + Math.sin(this.menuTime * 0.08) * 0.35, 2.2, 12.2);
     this.camera.rotation.order = 'YXZ';
     this.camera.lookAt(-1.2, 1.8, -5);
@@ -576,6 +598,7 @@ class Game {
       if (this.checkObjective()) return;
       if (!this.debugNoAI) {
         this.album.update(this);
+        this.endless?.update(dt);
         this.enemies.update(dt);
       }
       this.world.update(dt);
@@ -715,6 +738,7 @@ class Game {
       convoy:this.mission.convoy?.progress,
       completed:[...this.mission.completed],
       checkpoint:!!this.checkpoint,
+      endless:this.endless?.debugState ?? null,
       objective: this.world.objective,
       exit: this.world.exit || null,
       exitDistance: this.world.exitDistance(this.player.position),

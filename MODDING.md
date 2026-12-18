@@ -13,7 +13,7 @@
 
 对于当前这种极简线条风格，**继续用 Three.js 基础几何体 + 代码建图，通常比导入 Blender 场景更快、更统一**。只有角色和场景开始追求写实细节时，才值得上外部资产。
 
-## 四章与任务
+## 章节与任务
 
 港区的货柜、吊机、船体和巡逻点位于 `src/harbor.js`，海面、天空和远山位于 `src/tide.js`。地面虚线和飞行轨迹共用 `src/convoy.js` 的 waypoints。调整折点后请同步核对 stops 和泊位光圈，运行 npm test 验证整条路线。
 
@@ -24,6 +24,26 @@
 `src/folds.js` 的 collection 包含每章的绣线名、颜色和三个地面坐标。坐标顺序对应存档中的三个位，发布后应保持顺序。新增章节时也要补上该配置。测试覆盖地面支撑、跨楼层隔离、重新开局和换色。
 
 章节顺序、标题、挑战与同步逻辑在 `src/mission.js`。天文台使用 `src/observatory.js` 创建，三个终端坐标、触发点、指引和灯环共享 `world.stations`。变动后运行 `npm test`，核对双向行走、两种同步顺序和死亡重试。新地图需要在 `src/world.js` 注册构造函数，并在标题导航中添加同名的 `data-map` 按钮。
+
+### 深井无尽模式
+
+深井（内部 id `endless`，章节代号 05）在 `src/endless.js`：`buildEndless(w)` 构建 30 × 30 米的地下熔炉斗场，`EndlessDirector` 负责增援与尸体清理。`World` 构造时按 `mapId === 'endless'` 调用前者；`Game.resetRun()` 在 `world.objective === 'endless'` 时创建 director，`Game.update()` 只在 `playing && !debugNoAI` 时调用 `director.update(dt)`。`EnemyManager` 为此新增 `spawn(spec)` 与 `remove(enemy)`；固定章节仍只走构造时的 `build()`。
+
+地图接口：
+
+- `w.spawn = (0, 0, 13)`、`w.spawnYaw = 0`；无 `w.exit` / `w.stations` / `w.route`，`objective = 'endless'`，所以 `Mission.won()` 恒为 false，也没有检查点。
+- `w.spawnPoints`：12 个 `{x, z, heading}` 增援点，必须全在 `w.arenaZone` 内且 `clearPosition(w, point, 0.4)` 为真；`heading` 让守卫面向场内，通常为 `Math.atan2(x, z)`。开局 `w.enemySpecs` 三名守卫（`E-01`–`E-03`）应藏在掩体/屏风后，从出生眼位看不到。
+- `w.arenaZone = [-14, 14, -14, 14]` 是敌人活动和寻路范围；`w.navigationNodes` 用 2.4 米网格加全部增援点，`World` 构造末尾会过滤不可站立节点并连边。新增掩体后要确认增援点与网格仍能连通。
+- `w.maxGuards = 24`：给 `DistantCast` 的实例容量；存活上限由 director 控制在 8 以内，但尸体在清理前也占容量。增援点、开局守卫、纸鹤点（`src/folds.js` 的 `collection.endless`）、`w.menuCamera` 是这一张地图的入口数据。
+
+增援规则（改平衡先看这里）：
+
+- 存活上限 `cap = min(8, 4 + floor(kills / 10))`；`spawnTimer` 每帧递减，`enemies.remaining < cap && spawnTimer <= 0` 时只补一名。开局 3 名，`spawnTimer` 从 1.2 秒开始，随后每次成功补位重置为 `max(0.8, 1.6 - kills * 0.012)` 秒；到上限后计时器停在 0，下一次击杀会在下一帧补位。
+- 动态 spec 的编号是 `E-04` 起，只在成功 `spawn` 后自增；命中率 `min(0.78, 0.52 + min(0.2, kills * 0.004) + (n % 3) * 0.02)`，反应 `max(0.82, 1.18 - kills * 0.006)`；第 8 击杀后每第 5 名增援为精英；`aggression: 1`。
+- 选点优先：离玩家 ≥ 6 米、不拥挤（存活守卫 1.8 米内）、1.2 m 与 1.65 m 高度都不在玩家视线内、冷却中/刚用过的点靠后；没有满足视线的点时选最远的合法点，避免在枪口前凭空出现。
+- 入场情报：首帧和每次成功增援后都会调用 `enemy.alert(player.position.clone(), 'signal', delay)`（增援 stagger 0.35 秒）。这让藏在屏风后的守卫和源源不断的增援朝玩家当前方向推进；之后 `Enemy` 仍按正常的视线/枪声/记忆规则行动。删掉这一步会让新守卫停在暗处不来找你。
+- 尸体由 `corpses: Map<Enemy, 秒>` 累计，neutralized 后约 3.5 秒 `enemies.remove(e)`；不修改 `stats.kills` / `neutralizedCount`。`Game.finishRound(false)` 对 endless 仍按 eligible（非 debug、非续关）调用 `endlessRecord` 与 `badges`；记录在 `src/mission.js` 的 `lof.endless.v1`，挑战在 `goals.endless`，菜单/结算由 `ui.js` 的 endless 分支读取。
+- 改 `spawnPoints`/`arenaZone` 或掩体后，运行 `npm test`，至少核对 `test/regression.js` 的「endless pit keeps spawn points...」与 `test/flow.js` 的 endless 增援/死亡/纪录断言。想加新地图时，`chapters` 仍是四章剧情顺序，`maps` 才包含额外模式；`changeMap` 用 `maps`，`下一章` 只用 `chapters`。
 
 ## 人物外形从哪里改
 

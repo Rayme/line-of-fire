@@ -2,7 +2,15 @@ import { Convoy } from './convoy.js';
 import { Vector3 } from 'three';
 
 export const chapters = ['interior','hotel','meridian','harbor'];
+// The story order above drives "next chapter"; the endless arena is an
+// optional mode that sits beside the four chapters instead of after them.
+export const maps = [...chapters,'endless'];
 export const missions = {
+  endless: {
+    title:'深井', english:'The Pit', mode:'生存', code:'05', time:'∞',
+    objective:'在深井里抵御无尽的守卫，直到倒下。', hint:'守卫会从四周持续涌入；击杀越多，增援越密。倒下的那一刻结算战绩。',
+    task:'SURVIVE THE PIT', intro:'守卫没有尽头。撑住，直到倒下。', endless:true
+  },
   harbor: {
     title:'潮汐港', english:'Low Tide', mode:'护送', code:'04', time:'05:38',
     objective:'启动引航机，沿金色航线护送它穿过港区。', hint:'靠近按 F 启动，离队时它会等你。按 V 切换视角。',
@@ -42,6 +50,49 @@ export function bestTime(id,time) {
   } catch { return null; } // Offline browsers may disable storage.
 }
 
+// The endless arena never has a "best time" in the speedrun sense; it keeps
+// two independent highs (kills and survival) plus a run count. The in-memory
+// copy keeps the record alive for the page when localStorage is unavailable.
+const endlessKey = 'lof.endless.v1';
+let endlessMemory = { kills:0, time:0, runs:0 };
+const cleanEndless = record => ({
+  kills: Math.max(0, Number(record?.kills) || 0),
+  time: Math.max(0, Number(record?.time) || 0),
+  runs: Math.max(0, Number(record?.runs) || 0),
+});
+function readEndless() {
+  let best = { ...endlessMemory };
+  try {
+    const raw = localStorage.getItem(endlessKey);
+    if (raw) {
+      const stored = cleanEndless(JSON.parse(raw));
+      best = {
+        kills: Math.max(best.kills, stored.kills),
+        time: Math.max(best.time, stored.time),
+        runs: Math.max(best.runs, stored.runs),
+      };
+    }
+  } catch { /* private browsing / malformed record */ }
+  endlessMemory = best;
+  return { ...best };
+}
+
+export function endlessRecord(run) {
+  const previous = readEndless();
+  if (!run) return previous;
+  const next = {
+    kills: Math.max(previous.kills, Math.max(0, Number(run.kills) || 0)),
+    time: Math.max(previous.time, Math.max(0, Number(run.time) || 0)),
+    runs: previous.runs + 1,
+  };
+  endlessMemory = next;
+  try { localStorage.setItem(endlessKey, JSON.stringify(next)); } catch { /* session only */ }
+  return {
+    ...next,
+    newBest: { kills: next.kills > previous.kills, time: next.time > previous.time },
+  };
+}
+
 // Independent chapter goals can be collected across multiple unassisted runs.
 const goals = {
   harbor: [
@@ -63,6 +114,11 @@ const goals = {
     ['西翼优先', r => r.first === 'A'],
     ['东翼优先', r => r.first === 'B'],
     ['无伤撤离', r => !r.wounded]
+  ],
+  endless: [
+    ['十连斩', r => r.kills >= 10],
+    ['撑过一分钟', r => r.time >= 60],
+    ['爆头八次', r => r.headshots >= 8]
   ]
 };
 
@@ -104,6 +160,7 @@ export class Mission {
   }
 
   update(dt,position,holding) {
+    if (this.world.objective === 'endless') return;
     if(this.convoy) return this.convoy.update(dt,position,holding);
     if (this.world.id==='hotel') {
       for(const [index,x,y,z] of [[1,12,3,6],[2,-12,6,-38]]) {
@@ -128,6 +185,7 @@ export class Mission {
   }
 
   won(position) {
+    if (this.world.objective === 'endless') return false;
     if(this.convoy) return this.convoy.done && this.world.atExit(position);
     return (this.world.objective!=='relay' || this.completed.length===3) && this.world.atExit(position);
   }

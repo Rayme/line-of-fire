@@ -2,6 +2,7 @@ import { Folds } from './folds.js';
 import { finishScene } from './surfaces.js';
 import { downlights } from './lighting.js';
 import { buildHarbor } from './harbor.js';
+import { buildEndless } from './endless.js';
 import { vault } from './vault.js';
 import * as THREE from 'three';
 import { buildObservatory } from './observatory.js';
@@ -107,6 +108,7 @@ export class World {
     if (mapId === 'harbor') buildHarbor(this);
     else if (mapId === 'hotel') buildHotel(this);
     else if (mapId === 'meridian') buildObservatory(this);
+    else if (mapId === 'endless') buildEndless(this);
     else this.build();
     if(mapId==='hotel'||mapId==='interior'){
       const lamps=this.staticMeshes.filter(m=>m.material===this.materials.light && m.position.y>2)

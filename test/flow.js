@@ -1,4 +1,5 @@
 import { Album } from '../src/folds.js';
+import { endlessRecord } from '../src/mission.js';
 import { ShaderLib } from 'three';
 // Exercise actual Game, UI, Input and Three transforms without a graphics driver.
 // Only platform services (DOM, WebGL, audio, pointer lock) are substituted.
@@ -298,7 +299,7 @@ console.log('PASS control adjustments and saved zero motion');
 get('start-button').click();
 g.debugNoAI=false;
 const folds=g.world.folds;
-assert.equal(get('trim').children.filter(c=>c.disabled).length,4);
+assert.equal(get('trim').children.filter(c=>c.disabled).length,5);
 for(const [i,item] of folds.items.entries()){
   g.debugTeleport(...item.root.position.toArray());
   g.update(1/60);
@@ -311,7 +312,7 @@ for(const [i,item] of folds.items.entries()){
   }
 }
 assert.equal(new Album().trim,'harbor');
-assert.equal(get('trim').children.filter(c=>c.disabled).length,3);
+assert.equal(get('trim').children.filter(c=>c.disabled).length,4);
 assert.equal(g.shoulder.tint,0x64ff9f);
 get('trim').value='default';
 get('trim').dispatchEvent(new Event('change'));
@@ -322,3 +323,143 @@ assert.ok(g.world.folds.items.every(i=>i.root.visible));
 g.changeMap('harbor');
 assert.ok(g.world.folds.items.every(i=>!i.root.visible));
 console.log('PASS optional birds persist on replay, unlock matching trim and stay separate by chapter');
+
+// ---- The Pit: endless reinforcements, death-only report and records ----
+assert.equal(maps.length,5);
+maps[4].click();
+assert.equal(g.world.id,'endless');
+assert.equal(g.world.objective,'endless');
+assert.equal(g.world.enemySpecs.length,3);
+assert.equal(get('case-mode').textContent,'生存   /   无尽守卫');
+assert.equal(get('record').textContent,'最佳战绩   —');
+assert.equal(get('exit-guidance').textContent,'守卫持续涌入 · 倒下时结算');
+assert.equal(get('trim').children.filter(c=>c.disabled).length,4);
+
+get('start-button').click();
+g.debugNoAI=true;
+tick(2);
+assert.equal(g.state,'playing');
+assert.equal(g.world.id,'endless');
+assert.equal(g.enemies.remaining,3);
+assert.equal(g.endless.debugState.alive,3);
+assert.equal(g.endless.debugState.cap,4);
+assert.equal(g.endless.debugState.spawned,0);
+assert.deepEqual(g.mission.completed,[]);
+
+// A wipe is not a victory; the director refills the arena.
+g.debugNeutralizeAll();
+assert.equal(g.stats.kills,3);
+assert.equal(g.enemies.remaining,0);
+tick(30);
+assert.equal(g.state,'playing');
+let refill=0;
+while(g.enemies.remaining<4 && refill++<900) g.endless.update(1/60);
+assert.ok(refill<900,'director refilled the quiet pit');
+assert.equal(g.enemies.remaining,4);
+assert.equal(g.enemies.neutralizedCount,3);
+assert.equal(g.endless.debugState.spawned,4);
+const extra=g.enemies.enemies.filter(e=>!['E-01','E-02','E-03'].includes(e.id));
+assert.equal(extra.length,4);
+assert.deepEqual(extra.map(e=>e.id),['E-04','E-05','E-06','E-07']);
+const firstSpawn=extra[0];
+assert.equal(firstSpawn.name,'PIT 04');
+const point=g.world.spawnPoints.find(s=>Math.abs(s.x-firstSpawn.position.x)<1e-6&&Math.abs(s.z-firstSpawn.position.z)<1e-6);
+assert.ok(point,'spawned guard stands at a declared spawn point');
+assert.ok(Math.hypot(firstSpawn.position.x-g.player.position.x,firstSpawn.position.z-g.player.position.z)>=6);
+assert.equal(firstSpawn.floor,0);
+assert.deepEqual(firstSpawn.zone,g.world.arenaZone);
+assert.ok(g.enemies.enemies.filter(e=>!e.neutralized).every(e=>e.alerted),'reinforcements are sent toward the player');
+
+// Kill the refill, let it refill again, and push into the next wave.
+g.debugNeutralizeAll();
+assert.equal(g.stats.kills,7);
+refill=0;
+while(g.enemies.remaining<4 && refill++<1200) g.endless.update(1/60);
+assert.equal(g.enemies.remaining,4);
+g.debugNeutralizeAll();
+assert.equal(g.stats.kills,11);
+assert.equal(g.endless.debugState.cap,5);
+refill=0;
+while(g.enemies.remaining<1 && refill++<300) g.endless.update(1/60);
+const victim=g.enemies.enemies.find(e=>!e.neutralized);
+assert.ok(victim);
+victim.neutralize('head');
+assert.equal(g.stats.kills,12);
+assert.equal(g.enemies.remaining,0);
+tick(10);
+assert.equal(g.state,'playing');
+
+// Corpses retire after ~3.5 s without touching the kill counters; the next
+// refill then begins again from the top of the wave cap.
+assert.ok(g.enemies.enemies.some(e=>e.neutralized));
+for(let i=0;i<300;i++) g.endless.update(1/60);
+assert.ok(g.enemies.enemies.every(e=>!e.neutralized),'corpses are retired');
+assert.equal(g.stats.kills,12);
+assert.equal(g.enemies.neutralizedCount,12);
+assert.ok(g.enemies.remaining>=1);
+assert.ok(g.enemies.remaining<=5);
+
+// Death is the only end: survival time, kills and bests are recorded.
+g.debugNoAI=false;
+g.runTime=61;
+g.debugDamage('head');
+assert.equal(g.state,'dying');
+tick(125);
+assert.equal(g.state,'dead');
+assert.equal(g.ui.endKicker.textContent,'SURVIVAL REPORT // TERMINATED');
+assert.equal(g.ui.endTitle.textContent,'SURVIVAL ENDED');
+assert.match(g.ui.endCopy.textContent,/你击倒 12 名守卫，存活 01:01。/);
+assert.match(g.ui.endCopy.textContent,/个人最佳：击杀 12 · 存活 01:01。/);
+assert.match(g.ui.endCopy.textContent,/新纪录/);
+assert.equal(get('stat-kills').textContent,'12');
+assert.equal(get('stat-time').textContent,'01:01');
+assert.ok(get('checkpoint-button').classList.contains('hidden'));
+assert.ok(get('next-button').classList.contains('hidden'));
+assert.deepEqual(JSON.parse(store.get('lof.endless.v1')),{kills:12,time:61,runs:1});
+assert.equal(store.get('lof.badges.v1.endless'),'3');
+
+// The next run is a setback: records survive, runs grows, bests do not move.
+get('end-menu-button').click();
+tick(1);
+assert.equal(g.state,'menu');
+assert.equal(get('record').textContent,'最佳战绩   击杀 12 · 存活 01:01');
+assert.deepEqual(get('challenges').children.map(c=>c.textContent),['◆ 十连斩','◆ 撑过一分钟','◇ 爆头八次']);
+get('start-button').click();
+g.debugNoAI=true;
+tick(2);
+assert.equal(g.stats.kills,0);
+assert.equal(g.enemies.remaining,3);
+g.debugNeutralizeAll();
+g.debugNoAI=false;
+g.runTime=10;
+g.debugDamage('head');
+tick(125);
+assert.equal(g.state,'dead');
+assert.deepEqual(JSON.parse(store.get('lof.endless.v1')),{kills:12,time:61,runs:2});
+assert.equal(store.get('lof.badges.v1.endless'),'3');
+assert.equal(g.ui.endCopy.textContent.includes('新纪录'),false);
+
+// Replaying from the death screen resets the run, not the records.
+get('restart-button').click();
+tick(2);
+assert.equal(g.state,'playing');
+assert.equal(g.stats.kills,0);
+assert.equal(g.enemies.remaining,3);
+assert.equal(g.checkpoint,null);
+assert.equal(g.assisted,false);
+assert.equal(g.endless.debugState.cap,4);
+
+// With localStorage unavailable the page keeps the best in memory.
+const savedStorage=globalThis.localStorage;
+globalThis.localStorage={getItem(){throw new Error('blocked');},setItem(){throw new Error('blocked');}};
+try{
+  assert.equal(endlessRecord().kills,12);
+  const merged=endlessRecord({kills:15,time:20});
+  assert.equal(merged.kills,15);
+  assert.equal(merged.time,61);
+  assert.deepEqual(merged.newBest,{kills:true,time:false});
+  assert.equal(endlessRecord().kills,15);
+} finally {
+  globalThis.localStorage=savedStorage;
+}
+console.log('PASS endless arena refills, retires corpses, ends only on death and records survival time + kills');

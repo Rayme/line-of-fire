@@ -810,6 +810,7 @@ check('relay requires local sustained interaction, both orders, all links, then 
   roofEnemies.dispose();roof.dispose();assert.equal(roofScene.children.length,0);
 });
 const portScene=new THREE.Scene(), port=new World(portScene,'harbor');
+const pitScene=new THREE.Scene(), pit=new World(pitScene,'endless');
 player.world=port;
 check('a fast turn uses full mouse travel, ground braking stops drift, jump can be queued',()=>{
   reset(0,0,36);
@@ -863,8 +864,8 @@ check('escort waits, advances, saves and resumes at each mooring before extracti
   assert.ok(m.won(end) && !m.won(start));
   assert.equal(m.convoy.progress,100);
 });
-check('all twelve birds have free space, ground and a clear pickup path',()=>{
-  for(const map of [world,hotel,roof,port]){
+check('all fifteen birds have free space, ground and a clear pickup path',()=>{
+  for(const map of [world,hotel,roof,port,pit]){
     assert.equal(map.folds.items.length,3);
     for(const item of map.folds.items) {
       const p=item.root.position;
@@ -910,5 +911,33 @@ check('harbor patrols walk before contact and remain on the pier',()=>{
   assert.ok(start.distanceTo(e.position)>.45);
   for(const g of crew.enemies)assert.ok(clearPosition(port,g.position));
   crew.dispose();port.dispose();assert.equal(portScene.children.length,0);
+});
+check('endless pit keeps spawn points, the opening cast and the floor lattice legal',()=>{
+  assert.equal(pit.objective,'endless');
+  assert.equal(pit.enemySpecs.length,3);
+  assert.ok(pit.spawnPoints.length>=8);
+  assert.ok(clearPosition(pit,pit.spawn,.34));
+  for(const p of pit.spawnPoints){
+    const at=v(p.x,0,p.z);
+    assert.ok(clearPosition(pit,at,.4),`spawn point ${p.x},${p.z}`);
+    assert.ok(p.x>=pit.arenaZone[0]&&p.x<=pit.arenaZone[1]&&p.z>=pit.arenaZone[2]&&p.z<=pit.arenaZone[3]);
+  }
+  assert.ok(pit.navigationNodes.length>=100);
+  const eye=v(pit.spawn.x,1.66,pit.spawn.z);
+  for(const spec of pit.enemySpecs){
+    const at=v(spec.x,0,spec.z);
+    assert.ok(clearPosition(pit,at,.3),spec.id);
+    assert.ok(!pit.lineOfSight(eye,v(spec.x,1.66,spec.z)),spec.id+' visible from spawn');
+  }
+});
+check('the pit disposes and rebuilds cleanly in another scene',()=>{
+  const again=new THREE.Scene();
+  const rebuilt=new World(again,'endless');
+  assert.equal(rebuilt.enemySpecs.length,3);
+  assert.equal(rebuilt.folds.items.length,3);
+  rebuilt.dispose();
+  assert.equal(again.children.length,0);
+  pit.dispose();
+  assert.equal(pitScene.children.length,0);
 });
 console.log(`${count} regression checks passed.`);

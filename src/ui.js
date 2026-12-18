@@ -1,4 +1,4 @@
-import { missions, chapters, formatTime, bestTime, badges } from './mission.js';
+import { missions, chapters, formatTime, bestTime, badges, endlessRecord } from './mission.js';
 const $ = (id) => document.getElementById(id);
 
 export class UI {
@@ -123,33 +123,49 @@ export class UI {
     this.pause.classList.add('hidden');
   }
 
-  showEnd({ victory, reason, stats, retry, assisted, best, awards }) {
+  showEnd({ victory, reason, stats, retry, assisted, best, awards, endless = null }) {
     this.end.classList.remove('hidden', 'victory', 'death');
-    this.end.classList.add(victory ? 'victory' : 'death');
-    this.endTitle.textContent = victory ? this.mission === 'escape' ? 'EXTRACTED' : 'FLOOR CLEARED' : 'YOU WERE HIT';
-    this.endKicker.textContent = victory ? 'MISSION REPORT // COMPLETE' : 'MISSION REPORT // TERMINATED';
-    this.endCopy.textContent = victory
-      ? this.mission === 'escape' ? '已抵达安全出口。你活着离开了酒店。' : '内区已清空。你还在呼吸。'
-      : reason === 'head'
-        ? '一枪。结果已经写好了。'
-        : reason === 'body'
-          ? '他们按顺序开枪：躯干，躯干，然后头部。'
-          : '别在原地停留。';
-    if(victory && this.mission==='escort') {
-      this.endTitle.textContent='ALL ABOARD';
-      this.endCopy.textContent='引航机已靠岸。你乘上了离港的第一班渡轮。';
+    this.end.classList.add(endless || !victory ? 'death' : 'victory');
+    if (endless) {
+      // The Pit has no victory state: every run ends with a survival report.
+      this.endKicker.textContent = 'SURVIVAL REPORT // TERMINATED';
+      this.endTitle.textContent = 'SURVIVAL ENDED';
+      let copy = '你击倒 ' + endless.kills + ' 名守卫，存活 ' + formatTime(endless.time) + '。';
+      if (endless.record) {
+        copy += '个人最佳：击杀 ' + endless.record.kills + ' · 存活 ' + formatTime(endless.record.time) + '。';
+        if (endless.newBest && (endless.newBest.kills || endless.newBest.time)) copy += ' 新纪录。';
+      }
+      this.endCopy.textContent = copy;
+      $('checkpoint-button').classList.add('hidden');
+      $('next-button').classList.add('hidden');
+    } else {
+      this.endTitle.textContent = victory ? this.mission === 'escape' ? 'EXTRACTED' : 'FLOOR CLEARED' : 'YOU WERE HIT';
+      this.endKicker.textContent = victory ? 'MISSION REPORT // COMPLETE' : 'MISSION REPORT // TERMINATED';
+      this.endCopy.textContent = victory
+        ? this.mission === 'escape' ? '已抵达安全出口。你活着离开了酒店。' : '内区已清空。你还在呼吸。'
+        : reason === 'head'
+          ? '一枪。结果已经写好了。'
+          : reason === 'body'
+            ? '他们按顺序开枪：躯干，躯干，然后头部。'
+            : '别在原地停留。';
+      if(victory && this.mission==='escort') {
+        this.endTitle.textContent='ALL ABOARD';
+        this.endCopy.textContent='引航机已靠岸。你乘上了离港的第一班渡轮。';
+      }
+      if (victory && this.mission === 'relay') {
+        this.endTitle.textContent = 'SIGNAL SENT';
+        this.endCopy.textContent = '三处信号已同步。你赶在天亮前离开了天文台。';
+      }
+      if (victory && assisted) this.endCopy.textContent += ' 检查点续关，本局不计纪录。';
+      else if (victory && best) this.endCopy.textContent += ' 个人最佳 ' + formatTime(best);
+      $('checkpoint-button').classList.toggle('hidden', victory || !retry);
+      // Endless is not in `chapters`; never let indexOf() -1 fall back to chapter one.
+      const index = chapters.indexOf(this.map);
+      const next = index < 0 ? undefined : chapters[index + 1];
+      $('next-button').classList.toggle('hidden', !victory || !next);
+      if (next) $('next-button').textContent = '下一章 · ' + missions[next].title + ' →';
     }
-    if (victory && this.mission === 'relay') {
-      this.endTitle.textContent = 'SIGNAL SENT';
-      this.endCopy.textContent = '三处信号已同步。你赶在天亮前离开了天文台。';
-    }
-    if (victory && assisted) this.endCopy.textContent += ' 检查点续关，本局不计纪录。';
-    else if (victory && best) this.endCopy.textContent += ' 个人最佳 ' + formatTime(best);
-    $('checkpoint-button').classList.toggle('hidden', victory || !retry);
-    const next = chapters[chapters.indexOf(this.map)+1];
-    $('next-button').classList.toggle('hidden', !victory || !next);
-    if (next) $('next-button').textContent = '下一章 · ' + missions[next].title + ' →';
-    const earned = awards.filter(b=>b.earned);
+    const earned = (awards || []).filter(b=>b.earned);
     $('awards').textContent = earned.length ? '◆  ' + earned.map(b=>b.name).join('   /   ') : '';
     this.statTime.textContent = stats.time;
     this.statAccuracy.textContent = stats.accuracy;
@@ -203,17 +219,22 @@ export class UI {
     this.mission = world.objective;
     this.map = world.id;
     const m = missions[this.map];
+    const endless = !!m.endless;
     for (const button of this.menu.querySelectorAll('[data-map]')) {
       button.setAttribute('aria-pressed', String(button.dataset.map === this.map));
     }
     $('mission-label').textContent = 'CASE ' + m.code + ' // ' + m.english.toUpperCase();
     $('mission-title').textContent = m.task;
     $('exit-guidance').classList.toggle('hidden', this.mission === 'eliminate');
+    if (endless) {
+      $('exit-guidance').classList.remove('hidden');
+      $('exit-guidance').textContent = '守卫持续涌入 · 倒下时结算';
+    }
     $('bearings').classList.toggle('hidden', this.mission !== 'relay' && this.mission !== 'escort');
     $('link-hint').classList.add('hidden');
     $('case-label').textContent = 'CH. ' + m.code + '   /   ' + m.english.toUpperCase() + '    —    ' + m.time;
     $('case-name').textContent = m.title;
-    $('case-mode').textContent = m.mode + '   /   ' + total + ' 名守卫';
+    $('case-mode').textContent = m.mode + '   /   ' + (endless ? '无尽守卫' : total + ' 名守卫');
     $('mission-tagline').textContent = m.objective + '\n' + m.hint;
     $('challenges').replaceChildren();
     for (const b of badges(this.map)) {
@@ -222,9 +243,19 @@ export class UI {
       mark.textContent = (b.unlocked ? '◆ ' : '◇ ') + b.name;
       $('challenges').appendChild(mark);
     }
-    const best = bestTime(this.map);
-    $('record').textContent = '个人最佳   ' + (best ? formatTime(best) : '– – : – –');
-    this.introCard.querySelector('.intro-kicker').textContent = m.english.toUpperCase() + ' // ' + total + ' HOSTILES';
+    if (endless) {
+      const record = endlessRecord();
+      const played = record && (record.runs > 0 || record.kills > 0 || record.time > 0);
+      $('record').textContent = played
+        ? '最佳战绩   击杀 ' + record.kills + ' · 存活 ' + formatTime(record.time)
+        : '最佳战绩   —';
+    } else {
+      const best = bestTime(this.map);
+      $('record').textContent = '个人最佳   ' + (best ? formatTime(best) : '– – : – –');
+    }
+    this.introCard.querySelector('.intro-kicker').textContent = endless
+      ? m.english.toUpperCase() + ' // ENDLESS HOSTILES'
+      : m.english.toUpperCase() + ' // ' + total + ' HOSTILES';
     this.introCard.querySelector('.intro-title').textContent = m.task;
     this.introCard.querySelector('.intro-sub').textContent = m.intro;
     this.setEnemyCount(total);
@@ -245,10 +276,18 @@ export class UI {
     }
   }
 
-  guidance(mission, player, time) {
+  guidance(mission, player, time, stats = null) {
     const clock = $('run-clock');
     const now = formatTime(time);
     if (clock.textContent !== now) clock.textContent = now;
+    if (missions[this.map]?.endless) {
+      const guide = $('exit-guidance');
+      const kills = String(Math.max(0, Math.trunc(Number(stats?.kills) || 0))).padStart(2, '0');
+      const text = '击杀 ' + kills + '  ·  存活 ' + now;
+      if (guide.textContent !== text) guide.textContent = text;
+      guide.classList.remove('hidden');
+      return;
+    }
     if (this.mission === 'escape') {
       this.setExitDistance(mission.world.exitDistance(player.position));
       return;
