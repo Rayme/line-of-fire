@@ -24,7 +24,7 @@ LINE OF FIRE is a self-contained, offline-capable 3D first-person shooter built 
 | Jointed arm/hand rig and chest geometry | `src/character-rig.js` |
 | Sidearm mesh and first-person weapon volumes | `src/weapon-model.js`, `src/weapon-collision.js` |
 | HUD, menus, pause, results | `src/ui.js`, `src/index.html`, `src/style.css` |
-| Procedural audio | `src/audio.js` |
+| Procedural audio, synthesized BGM and its look-ahead scheduler | `src/audio.js`, `src/music.js` |
 | Bullet tracers, muzzle effects, blood, casings | `src/effects.js` |
 | Input and pointer lock | `src/input.js` |
 | Regression, browser QA, and build checks | `test/regression.js`, `test/browser-checks.js`, `test/build-checks.mjs` |
@@ -69,6 +69,7 @@ Do not break these when changing art or layout:
 10. **Performance target:** keep the arena playable at 60 fps on a normal desktop GPU.
 11. **Debug API:** keep `window.__LOF` working for automated browser testing unless the user explicitly asks to remove it.
 12. **Endless (深井) has no exit, checkpoint or victory.** Death alone ends the run; the director keeps 4–8 guards live, refills after kills, and retires corpses. Keep `world.spawnPoints` inside `world.arenaZone`, `world.maxGuards` large enough for live guards + corpses, and the director gated off when `debugNoAI` is true. It writes `lof.endless.v1` and `lof.badges.v1.endless` only for eligible runs.
+13. **Music stays procedural and offline.** `src/music.js` synthesizes the one shared 16-bar BGM loop at runtime; no audio files/CDN. Keep its nodes on `Music.bus` → `AudioEngine.master` so `M` mutes it with the sound effects, and keep `Game.loop` feeding `AudioEngine.updateMusic(dt, state)` (full in play, ducked on menu/pause/results). The first gesture unlocks audio via `wakeAudio`; node tests run with no AudioContext, so `init()`/`updateMusic()` must stay no-ops without Web Audio.
 
 ## Verification
 
@@ -76,7 +77,7 @@ After code changes:
 
 1. Run `npm run build` and confirm `dist/index.html`, `dist/game.js`, and `LINE_OF_FIRE.html` are produced.
 2. Open the local server and check the browser console for errors.
-3. Check: start menu and map selection (including the fifth endless card), pointer lock, WASD, Q/E lean and exposed headshots, pause/resume, reload, one headshot kill, three torso-hit down, all stair routes, victory/death overlays; in 深井 check live refills, no victory after a wipe, death-only survival report and saved records.
+3. Check: start menu and map selection (including the fifth endless card), pointer lock, WASD, Q/E lean and exposed headshots, pause/resume, reload, one headshot kill, three torso-hit down, all stair routes, victory/death overlays; in 深井 check live refills, no victory after a wipe, death-only survival report and saved records; hear the BGM start after the first gesture, duck on pause/menu, and mute together with SFX on M.
 4. Use `window.__LOF` for scripted checks when a browser automation tool is available:
 
 ```js

@@ -179,6 +179,15 @@ class Game {
       this.ui.setLockHint(this.state === 'playing');
     });
 
+    // Browsers only allow audio after a gesture. The first click/keypress on
+    // the title unlocks the context so the BGM can start before a run begins.
+    const wakeAudio = () => {
+      this.audio.init();
+      this.audio.resume();
+    };
+    window.addEventListener('pointerdown', wakeAudio, { once: true, passive: true });
+    window.addEventListener('keydown', wakeAudio, { once: true });
+
     this.canvas.addEventListener('click', () => {
       if (this.state === 'playing' && !this.input.locked) this.requestLock();
     });
@@ -650,6 +659,8 @@ class Game {
     const elapsed = this.clock.getDelta();
     const dt = Math.min(0.05, elapsed);
     this.dt = dt;
+    // Keep the score fed even while paused or on the title/showroom screens.
+    this.audio.updateMusic(dt, this.state);
     if (this.showroom.open) {
       this.showroom.render(this.renderer,this.camera.aspect,dt);
       this.input.endFrame();

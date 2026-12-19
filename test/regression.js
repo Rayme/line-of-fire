@@ -10,6 +10,7 @@ import { facingRight, peekOffset } from '../src/peek.js';
 import { weaponBlocked, viewmodelVolumes, sidearmVolumes } from '../src/weapon-collision.js';
 import { Effects } from '../src/effects.js';
 import { AudioEngine } from '../src/audio.js';
+import { MUSIC, Music } from '../src/music.js';
 
 import { silent } from './stubs.js';
 const noop = () => {};
@@ -551,6 +552,41 @@ check('hurt, death and enemy hit feedback use low, muffled layers without the hi
     assert.ok(layer.freq<=440 && (!layer.endFreq || layer.endFreq<=layer.freq),'no high-frequency hit/death ping');
     if(layer.type==='lowpass') assert.ok(layer.q<=.55,'muffled broad-band thud');
   }
+});
+check('the procedural score is a complete 16-bar loop and schedules with no audio assets', () => {
+  assert.equal(MUSIC.bars,16);
+  assert.equal(MUSIC.steps,256);
+  assert.equal(MUSIC.chords.length,8);
+  assert.equal(MUSIC.bassRatios.length,8);
+  assert.equal(MUSIC.arp.length,8);
+  assert.ok(MUSIC.stepDuration>0.15 && MUSIC.stepDuration<0.18);
+  for(const chord of MUSIC.chords) {
+    assert.ok(chord.bass>40 && chord.bass<160,chord.name+' bass range');
+    assert.equal(chord.notes.length,4);
+    for(const freq of chord.notes) assert.ok(freq>100 && freq<450,chord.name+' note range');
+  }
+  const param=(value=0)=>({value,setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){},setTargetAtTime(){},cancelScheduledValues(){}});
+  const node=()=>({connect(){},disconnect(){}});
+  const gain=()=>({...node(),gain:param(1)});
+  const ctx={
+    currentTime:0,state:'running',sampleRate:44100,
+    createGain:gain,
+    createOscillator:()=>({...node(),type:'sine',frequency:param(0),detune:param(0),start(){},stop(){}}),
+    createBiquadFilter:()=>({...node(),type:'lowpass',frequency:param(0),Q:param(0)}),
+    createBufferSource:()=>({...node(),buffer:null,loop:false,playbackRate:param(1),start(){},stop(){}}),
+    createStereoPanner:()=>({...node(),pan:param(0)}),
+  };
+  const audio={ctx,master:gain(),delaySend:gain(),noiseBuffer:{},time:0};
+  const music=new Music(audio);
+  music.start();
+  for(let i=0;i<500;i++) { ctx.currentTime+=0.1; music.update(0.1,1); }
+  const state=music.debugState;
+  assert.equal(state.ready,true);
+  assert.ok(state.scheduled>256,'a full loop was scheduled');
+  assert.ok(state.loops>=1,'the loop wraps back to the top');
+  assert.equal(state.step,state.scheduled%256);
+  music.setEnergy(0.6);
+  assert.equal(music.debugState.energy,0.6);
 });
 check('jointed arms keep fixed lengths and stay outside the jacket throughout draw and holster poses', () => {
   manager.reset(); const e=manager.enemies[0],saved=e.world;

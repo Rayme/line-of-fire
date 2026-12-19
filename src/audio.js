@@ -1,8 +1,11 @@
 /**
  * All sound is synthesized at runtime — no asset downloads, no loading screen.
  * The mix is intentionally dry and percussive, with just enough room delay to
- * make the atrium feel like hard stone.
+ * make the atrium feel like hard stone. Background music is synthesized by
+ * Music (music.js) through its own gain bus on the same master.
  */
+import { Music } from './music.js';
+
 export class AudioEngine {
   constructor() {
     this.ctx = null;
@@ -15,6 +18,7 @@ export class AudioEngine {
     this.ambient = null;
     this.heartTimer = 0;
     this.ready = false;
+    this.bgm = null;
   }
 
   init() {
@@ -60,6 +64,18 @@ export class AudioEngine {
     this.noiseBuffer = this.buildNoise(2.0);
     this.ready = true;
     this.startAmbient();
+    // The score runs on the game loop's look-ahead scheduler. It obeys the
+    // same master gain, so M mutes the music together with every sound effect.
+    this.bgm = new Music(this);
+    this.bgm.start();
+  }
+
+  // state comes from Game.loop: full level while playing, ducked on menus,
+  // pause and result screens. No-op when Web Audio is unavailable.
+  updateMusic(dt, state = 'playing') {
+    if (!this.bgm) return;
+    const full = state === 'playing' || state === 'dying' || state === 'victory';
+    this.bgm.update(dt, full ? 1 : 0.6);
   }
 
   buildNoise(seconds) {

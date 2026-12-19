@@ -46,6 +46,17 @@
 - 尸体由 `corpses: Map<Enemy, 秒>` 累计，neutralized 后约 3.5 秒 `enemies.remove(e)`；不修改 `stats.kills` / `neutralizedCount`。`Game.finishRound(false)` 对 endless 仍按 eligible（非 debug、非续关）调用 `endlessRecord` 与 `badges`；记录在 `src/mission.js` 的 `lof.endless.v1`，挑战在 `goals.endless`，菜单/结算由 `ui.js` 的 endless 分支读取。
 - 改 `spawnPoints`/`arenaZone` 或掩体后，运行 `npm test`，至少核对 `test/regression.js` 的「endless pit keeps spawn points...」与 `test/flow.js` 的 endless 增援/死亡/纪录断言。想加新地图时，`chapters` 仍是四章剧情顺序，`maps` 才包含额外模式；`changeMap` 用 `maps`，`下一章` 只用 `chapters`。
 
+## 背景音乐（BGM）
+
+配乐在 `src/music.js`：一个**运行时合成**的 16 小节循环，没有音频文件（保持单文件离线约束）。`MUSIC` 导出节拍/和弦/节奏型，`Music` 类负责节点编排；`AudioEngine.init()` 创建 `this.bgm = new Music(this); this.bgm.start()`，`Music` 走自己的 gain bus 并接到 `AudioEngine.master`，所以 `M` 的主增益静音同时管住音效和配乐。
+
+- 速度 92 BPM、4/4、每和弦两小节，循环 `Dm–Bb–F–C–Dm–Bb–Gm–A`（最后 A 大三度的 C# 把乐句带回 Dm）。每小节 16 个十六分音符步进，`STEP_DURATION = 60 / BPM / 4`，循环 256 步（约 41.7 秒）。BPM 改变后长度自然跟着变；`schedule()` 的 4 段编排（0–3 / 4–7 / 8–11 / 12–15 小节）按 16 小节写死，若改 `BARS` 要一起改。
+- 层次：`_pad` 四声部和弦（滤波锯齿 + 顶部三角波，1.25 秒起音/1.15 秒尾音，延迟发送 0.10）；`_bass` 八分音符脉冲（根/五度/八度）；`_kick` 在 1、3 拍，后两段加弱切分；`_snare` 从第 5 小节起在 2、4 拍，末小节 13/15 步过门；`_hat` 反拍八分，后半加十六分；`_arp` 八分琶音（三角波 + 高八度正弦，低通衰减，延迟发送 0.34），是主要的旋律钩子。前半稀疏、后半加重；所有音符都通过 `Music._out()` 接 `this.bus`。
+- 调度：`AudioEngine.updateMusic(dt, state)` 由 `Game.loop()` 每帧调用（在 showroom 分支之前，所以标题/鉴赏室/暂停也继续）。`Music.update()` 用 `ctx.currentTime` 做 0.18 秒前瞻的 while 调度（没有 `setInterval`）；if `next < now - 0.5` 则重同步到当前时间，避免后台标签页恢复后补播一串旧拍。`Game.resetRun/startGame` 不重建 music，循环跨章节和重开连续。
+- 音量：满能量（`playing/dying/victory`）`energy=1`，标题/暂停/结算/展示室降为 `0.6`（`setTargetAtTime` 平滑 0.25s）。`BUS_LEVEL=1.9` 是 0.58 主增益 + 压缩器前的标定值；离线渲染 42.5 秒测得 RMS 约 0.043、峰值约 0.35，无削波、无 NaN，四段 RMS 约 0.040–0.044。改混音或 BUS_LEVEL 后用离线探针重测（脚本思路见 `test/browser-checks.js` 的 `lowAudioQA`：用 `OfflineAudioContext` 接收 `master`，或单独 bundle `Music` 跑 42.5 秒）。
+- 浏览器解锁：`Game.bindDom()` 的 `wakeAudio` 在首次 `pointerdown` / `keydown` 调 `audio.init()` 与 `resume()`（`{once:true}`），因为浏览器要求用户手势才允许发声；`startGame` 会再调一次 `init()`，幂等。没有 `AudioContext` 时 `init()` 直接返回，`updateMusic` 是 no-op，Node 测试不需要伪造 Web Audio。
+- 验证与改动边界：`test/regression.js` 的「the procedural score is a complete 16-bar loop...」检查结构/音高/伪上下文完整调度；重跑 `npm test`。改动节点时保持每个节点 `start(t)`/`stop(t+…)` 成对、`_out()` 始终接 `bus`、`_noise()` 始终有 `stop`，且不要在 `Music` 里调用 `AudioEngine.tone/noise`（那会绕过 BGM 总线与压低逻辑）。不要引入外部音频/字体/CDN；README 已有「配乐」说明。
+
 ## 人物外形从哪里改
 
 主要文件：`src/enemies.js`；胸廓造型和固定臂长的双关节解算在 `src/character-rig.js`。
