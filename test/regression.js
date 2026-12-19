@@ -553,40 +553,62 @@ check('hurt, death and enemy hit feedback use low, muffled layers without the hi
     if(layer.type==='lowpass') assert.ok(layer.q<=.55,'muffled broad-band thud');
   }
 });
-check('the procedural score is a complete 16-bar loop and schedules with no audio assets', () => {
-  assert.equal(MUSIC.bars,16);
+check('the 16-bar score leaves space between calls and varies both the motif and the syncopation', () => {
   assert.equal(MUSIC.steps,256);
-  assert.equal(MUSIC.chords.length,8);
-  assert.equal(MUSIC.bassRatios.length,8);
-  assert.equal(MUSIC.arp.length,8);
-  assert.ok(MUSIC.stepDuration>0.15 && MUSIC.stepDuration<0.18);
-  for(const chord of MUSIC.chords) {
-    assert.ok(chord.bass>40 && chord.bass<160,chord.name+' bass range');
-    assert.equal(chord.notes.length,4);
-    for(const freq of chord.notes) assert.ok(freq>100 && freq<450,chord.name+' note range');
+  assert.equal(MUSIC.steps*MUSIC.stepDuration,48);
+  assert.equal(MUSIC.strings.length*2,MUSIC.bars);
+  assert.ok(MUSIC.phrases.length>4,'reserve answers for subsequent passes');
+  for(const phrase of MUSIC.phrases) {
+    let last=-1,gap=0;
+    for(const [beat,note,touch] of phrase) {
+      assert.ok(beat>last && beat<64 && note>=48 && note<=70 && touch>0);
+      gap=Math.max(gap,beat-last); last=beat;
+    }
+    assert.ok(phrase.length>=4 && gap>=8,'a half-bar breath');
   }
-  const param=(value=0)=>({value,setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){},setTargetAtTime(){},cancelScheduledValues(){}});
-  const node=()=>({connect(){},disconnect(){}});
-  const gain=()=>({...node(),gain:param(1)});
-  const ctx={
-    currentTime:0,state:'running',sampleRate:44100,
-    createGain:gain,
-    createOscillator:()=>({...node(),type:'sine',frequency:param(0),detune:param(0),start(){},stop(){}}),
-    createBiquadFilter:()=>({...node(),type:'lowpass',frequency:param(0),Q:param(0)}),
-    createBufferSource:()=>({...node(),buffer:null,loop:false,playbackRate:param(1),start(){},stop(){}}),
-    createStereoPanner:()=>({...node(),pan:param(0)}),
+  for(const rhythm of MUSIC.strokes) {
+    assert.ok(rhythm.every((s,i)=>s>=0 && s<16 && (!i || s>rhythm[i-1])));
+    assert.ok(new Set(rhythm.slice(1).map((s,i)=>s-rhythm[i])).size>1,'not a straight ostinato');
+  }
+});
+check('music responds to shots, not alerts; the Pit, pause, mute and a sleeping tab share one audio clock', () => {
+  const audio=new AudioEngine(),sources=[];
+  audio.init(); audio.updateMusic(.1,'playing'); assert.equal(audio.bgm,null);
+  const param=()=>({value:0,setValueAtTime(v){this.value=v;},linearRampToValueAtTime(v){this.value=v;},
+    exponentialRampToValueAtTime:noop,setTargetAtTime(v,t,tau){assert.ok(tau>0);this.value=v;},cancelScheduledValues:noop});
+  const node=()=>({outputs:[],connect(to){this.outputs.push(to);}});
+  const ctx=audio.ctx={currentTime:0,state:'running',sampleRate:8000,
+    createGain:()=>({...node(),gain:param()}),createConvolver:node,createPeriodicWave:noop,
+    createBuffer:(channels,n)=>({getChannelData:()=>new Float32Array(n)}),
+    createBufferSource:()=>({...node(),playbackRate:param(),start(t){this.begin=t;sources.push(this);},stop(t){this.end=t;}}),
+    createOscillator:()=>({...ctx.createBufferSource(),frequency:param(),detune:param(),setPeriodicWave:noop}),
+    createBiquadFilter:()=>({...node(),frequency:param(),Q:param()}),
+    createStereoPanner:()=>({...node(),pan:param()}),
   };
-  const audio={ctx,master:gain(),delaySend:gain(),noiseBuffer:{},time:0};
-  const music=new Music(audio);
-  music.start();
-  for(let i=0;i<500;i++) { ctx.currentTime+=0.1; music.update(0.1,1); }
+  audio.ready=true; audio.noise=audio.tone=noop;
+  audio.master=ctx.createGain(); audio.noiseBuffer=ctx.createBuffer(1,2*ctx.sampleRate);
+  const music=audio.bgm=new Music(audio);
+  music.start(); const bus=music.bus; music.start(); assert.equal(music.bus,bus);
+  const feed=(state='playing',pit=false)=>{ctx.currentTime+=.1;audio.updateMusic(.1,state,pit);};
+  audio.enemyAlert(); feed(); assert.equal(music.debugState.pressure,0);
+  audio.gunshot(); feed(); const single=music.debugState.pressure; assert.ok(single>0 && single<1);
+  audio.gunshot(false); feed(); assert.ok(music.debugState.pressure>single);
+  for(let i=0;i<30;i++) feed();
+  assert.equal(music.debugState.pressure,0,'calm after the last report');
+  for(let i=0;i<500;i++) feed('playing',true);
   const state=music.debugState;
-  assert.equal(state.ready,true);
-  assert.ok(state.scheduled>256,'a full loop was scheduled');
-  assert.ok(state.loops>=1,'the loop wraps back to the top');
-  assert.equal(state.step,state.scheduled%256);
-  music.setEnergy(0.6);
-  assert.equal(music.debugState.energy,0.6);
+  assert.ok(state.endless && state.pressure>0 && state.pressure<single);
+  assert.equal(state.loops,1); assert.equal(state.step,state.scheduled%MUSIC.steps);
+  for(const screen of ['paused','menu','dying','victory','dead','cleared']) {
+    feed(screen,true); assert.ok(music.debugState.energy<1 && !music.debugState.endless && !music.debugState.pressure);
+  }
+  audio.setMuted(true); assert.equal(audio.master.gain.value,0);
+  audio.setMuted(false); assert.ok(audio.master.gain.value>0);
+  const scheduled=music.scheduled; ctx.currentTime+=20; feed();
+  assert.equal(music.scheduled,scheduled+1,'no backlog'); assert.equal(music.debugState.energy,1);
+  const throughBus=n=>n===bus || (n.outputs.length>0 && n.outputs.every(throughBus));
+  assert.deepEqual(bus.outputs,[audio.master]); assert.ok(sources.length>100);
+  assert.ok(sources.every(o=>o.end>o.begin && throughBus(o)),'all voices stop and every path runs through the music bus');
 });
 check('jointed arms keep fixed lengths and stay outside the jacket throughout draw and holster poses', () => {
   manager.reset(); const e=manager.enemies[0],saved=e.world;

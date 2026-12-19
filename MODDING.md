@@ -17,7 +17,7 @@
 
 港区的货柜、吊机、船体和巡逻点位于 `src/harbor.js`，海面、天空和远山位于 `src/tide.js`。地面虚线和飞行轨迹共用 `src/convoy.js` 的 waypoints。调整折点后请同步核对 stops 和泊位光圈，运行 npm test 验证整条路线。
 
-第三人称使用独立的渲染相机，角色只参与画面绘制。主角和守卫在 `src/gait.js` 中共用足部落点与膝盖解算，分别按各自的视线下降量屈膝。两个视角使用 `src/reload.js` 的同一组换弹时间点。修改 `src/shoulder.js` 时请验证越肩换弹不中断、暂停与恢复、贴墙回收、换肩和下蹲。
+第三人称使用独立的渲染相机，角色只参与画面绘制。`src/gait.js` 中的 `Stride.advance` 按碰撞处理后的水平位移推进：`phase=0` 为 `side` 脚落地，另一脚的步龄多 1。玩家只在 `Player.update` 推进一次，脚步声、第一人称镜头与手枪、越肩人物共享此时钟；守卫和鉴赏室用自己的时钟。`Gait.update` 先求支撑与腾空时长、足底滚动、髋肩反扭和骨盆高度，再解固定长度的腿。调整靴形时保持本地鞋底 −49 mm、前趾 −190 mm、后跟 +80 mm 与 `pivot` 一致。改动作后检查四向落脚、转身和收步，以及 `src/reload.js` 共用时间线的换弹、暂停恢复、贴墙回收、换肩和下蹲。
 
 `src/surfaces.js` 在首次使用时生成一张 256 × 256 的可平铺纹理，RGBA 四个通道分别存放低频纹理、方向纹理、颗粒和编织图案。地图在静态合批后按材质名称选择表面效果，活动模型按局部坐标采样。新增效果时请保留原有的着色器钩子和独立缓存键。港口的倒影复用场景几何，切换章节时随地图释放渲染目标。
 
@@ -48,14 +48,12 @@
 
 ## 背景音乐（BGM）
 
-配乐在 `src/music.js`：一个**运行时合成**的 16 小节循环，没有音频文件（保持单文件离线约束）。`MUSIC` 导出节拍/和弦/节奏型，`Music` 类负责节点编排；`AudioEngine.init()` 创建 `this.bgm = new Music(this); this.bgm.start()`，`Music` 走自己的 gain bus 并接到 `AudioEngine.master`，所以 `M` 的主增益静音同时管住音效和配乐。
+《盲角 / Blind Corner》在 `src/music.js` 中实时合成。80 BPM，4/4，十六分音符一步，16 小节是 256 步（48 秒）。`STRINGS` 的 8 对低弦每两小节换一次，围绕与房间底鸣 46 / 69 Hz 相合的 F♯ 和 C♯。毡槌音色用 `FELT` 控制泛音，主句为 C♯–D–A–G♯。`PHRASES` 的 6 个四小节短句和 `STROKES` 的 5 组错拍独立轮换，跨过小节 16 时继续到下一组。
 
-- 速度 92 BPM、4/4、每和弦两小节，循环 `Dm–Bb–F–C–Dm–Bb–Gm–A`（最后 A 大三度的 C# 把乐句带回 Dm）。每小节 16 个十六分音符步进，`STEP_DURATION = 60 / BPM / 4`，循环 256 步（约 41.7 秒）。BPM 改变后长度自然跟着变；`schedule()` 的 4 段编排（0–3 / 4–7 / 8–11 / 12–15 小节）按 16 小节写死，若改 `BARS` 要一起改。
-- 层次：`_pad` 四声部和弦（滤波锯齿 + 顶部三角波，1.25 秒起音/1.15 秒尾音，延迟发送 0.10）；`_bass` 八分音符脉冲（根/五度/八度）；`_kick` 在 1、3 拍，后两段加弱切分；`_snare` 从第 5 小节起在 2、4 拍，末小节 13/15 步过门；`_hat` 反拍八分，后半加十六分；`_arp` 八分琶音（三角波 + 高八度正弦，低通衰减，延迟发送 0.34），是主要的旋律钩子。前半稀疏、后半加重；所有音符都通过 `Music._out()` 接 `this.bus`。
-- 调度：`AudioEngine.updateMusic(dt, state)` 由 `Game.loop()` 每帧调用（在 showroom 分支之前，所以标题/鉴赏室/暂停也继续）。`Music.update()` 用 `ctx.currentTime` 做 0.18 秒前瞻的 while 调度（没有 `setInterval`）；if `next < now - 0.5` 则重同步到当前时间，避免后台标签页恢复后补播一串旧拍。`Game.resetRun/startGame` 不重建 music，循环跨章节和重开连续。
-- 音量：满能量（`playing/dying/victory`）`energy=1`，标题/暂停/结算/展示室降为 `0.6`（`setTargetAtTime` 平滑 0.25s）。`BUS_LEVEL=1.9` 是 0.58 主增益 + 压缩器前的标定值；离线渲染 42.5 秒测得 RMS 约 0.043、峰值约 0.35，无削波、无 NaN，四段 RMS 约 0.040–0.044。改混音或 BUS_LEVEL 后用离线探针重测（脚本思路见 `test/browser-checks.js` 的 `lowAudioQA`：用 `OfflineAudioContext` 接收 `master`，或单独 bundle `Music` 跑 42.5 秒）。
-- 浏览器解锁：`Game.bindDom()` 的 `wakeAudio` 在首次 `pointerdown` / `keydown` 调 `audio.init()` 与 `resume()`（`{once:true}`），因为浏览器要求用户手势才允许发声；`startGame` 会再调一次 `init()`，幂等。没有 `AudioContext` 时 `init()` 直接返回，`updateMusic` 是 no-op，Node 测试不需要伪造 Web Audio。
-- 验证与改动边界：`test/regression.js` 的「the procedural score is a complete 16-bar loop...」检查结构/音高/伪上下文完整调度；重跑 `npm test`。改动节点时保持每个节点 `start(t)`/`stop(t+…)` 成对、`_out()` 始终接 `bus`、`_noise()` 始终有 `stop`，且不要在 `Music` 里调用 `AudioEngine.tone/noise`（那会绕过 BGM 总线与压低逻辑）。不要引入外部音频/字体/CDN；README 已有「配乐」说明。
+- `AudioEngine.gunshot()` 通知 `Music.onShot()`。第一枪把张力推至 0.52，密集交火叠至 1；保留 2.2 秒，再平滑退回。`chase` 控制短弓和低鼓。不要用警戒、敌人数量或 AI 视野来触发音乐。
+- `Game.loop()` 持续传入 `audio.updateMusic(dt,state,!!this.endless)`。实战主层为 1，深井另加 0.43 的张力下限和迟一格的 `STEEL` 金属应答；其他状态主层降至 0.52，追击和深井层淡出。主层与 1.8 秒合成立体声混响都回到 `Music.bus → AudioEngine.master`。`M` 用 80 ms 淡至零，避免开关爆音。
+- 第一次点击或按键由 `wakeAudio` 解锁。调度以 `ctx.currentTime` 前瞻 0.18 秒，落后超过 90 ms 时重同步以防后台积压。重开与换图不重建音乐；没有 AudioContext 时保持静默。始终为声源设定 `stop`，不要引入外部音频、定时器或绕过配乐总线的音效调用。
+- 改动后运行 `npm test`，并在浏览器实测潜行、交火、深井、暂停与静音。用 `OfflineAudioContext` 渲染时给 `AudioEngine` 提供 2 秒噪声缓存并保留主增益和压缩器，检查非有限值、峰值和静音段。
 
 ## 人物外形从哪里改
 
@@ -63,13 +61,13 @@
 
 ### 快速换皮
 
-入口在 `Enemy.buildModel()`。默认使用 `src/guards/masquerade.js`，前三章各有独立的头饰、衣领与面具。调色看 `costumes`，局部形体看 `headdress`、`jacket` 和 `limbs`。用 `?guard=current` 或 `?guard=trench` 可在实战中对照旧造型。修改身形时还需校对 `src/guards/distance.js` 的远景关节尺寸和实例容量。
+入口在 `Enemy.buildModel()`。默认使用 `src/guards/masquerade.js`，内区、酒店、天文台、港口和主角分别使用 `warden / valet / oracle / pilot / runner`，深井沿用守库人。调色看 `costumes`，头饰看 `headdress`，组装看 `jacket`、`limbs` 和 `splitHem`。`src/guards/tailoring.js` 按毫米绘制服装截面：`bodice` 躯干与立领，`waist / vent` 腰封与衣摆，`sleeve / cuff / glove` 袖肘与手套，`trouser / gaiter / shoe` 下肢与靴楦。`vent` 各自绕腰带铰点运动。保持每个关节的面、发光和线稿批次，背部留出纸鹤与肩带的深度。用 `?guard=current` 或 `?guard=trench` 可在实战中对照旧造型。修改身形还要校对 `src/guards/distance.js` 的远景关节尺寸和实例容量。
 
 ### 线稿、环境与鉴赏室
 
 - `src/engraving.js` 的 `Etching` 把每个刚性部件合成表面、发光面和线稿，最多三个绘制对象。只描轮廓、折面和接缝。形体的 `box` 参数以中心为准，与 `World.addBox` 采用底面高度的习惯不同。
 - `src/vault.js`、`src/grand-hotel.js` 和 `src/celestial.js` 分别绘制前三章的装饰层。装饰层不写入碰撞列表。挪动墙体或家具后要核对装饰、标牌和地面反光的位置。
-- `src/weapon-model.js` 和 `src/gloves.js` 绘制第一人称道具与手套。`src/showroom.js` 复用道具和服装的构建函数，使用独立的场景、相机与灯光。四个模型按需创建，切换时复用。
+- `src/weapon-model.js` 和 `src/gloves.js` 绘制第一人称道具与手套。`src/showroom.js` 用独立的场景、相机与灯光，日蚀与五个人物按需创建，切换时复用。人物复用 `Runner`，在独立坐标中模拟位移，在摆好动作后抵消平移。动作按钮依次切换站立、行走和奔跑。
 
 内区材质和部件如下。
 

@@ -83,7 +83,7 @@ const viewer=g.showroom;
 get('show-models').click();
 assert.equal(viewer.open,true);
 assert.equal(get('menu').classList.contains('hidden'),true);
-for(const id of ['eclipse','warden-mask','valet-mask','oracle-mask']) {
+for(const id of ['eclipse','warden-mask','valet-mask','oracle-mask','pilot-mask','runner-mask']) {
   g.loop();
   assert.ok(viewer.pivot.getObjectByName(id),id);
   assert.equal(viewer.pivot.children.length,1);
@@ -107,7 +107,21 @@ for(const id of ['eclipse','warden-mask','valet-mask','oracle-mask']) {
 }
 assert.equal(viewer.index,0);
 get('show-prev').click();
-assert.equal(viewer.index,3);
+assert.equal(viewer.index,5);
+for(const name of ['行走','奔跑','站立']) {
+  get('show-motion').click();
+  assert.ok(get('show-motion').textContent.includes(name));
+  const boot=viewer.pivot.getObjectByName('boot');
+  let high=0;
+  for(let i=0;i<72;i++) {
+    viewer.render(g.renderer,1.6,1/60);
+    const foot=viewer.pivot.children[0].worldToLocal(boot.getWorldPosition(poseBefore.clone()));
+    if(i>(name==='站立'?55:28))high=Math.max(high,foot.y);
+  }
+  if(name==='奔跑')assert.ok(high>.24);
+  else if(name==='行走')assert.ok(high>.11 && high<.2);
+  else assert.ok(high<.055);
+}
 const angle=viewer.yaw;
 const drag=(type,x,y)=>get('show-stage').dispatchEvent(Object.assign(new Event(type),{clientX:x,clientY:y}));
 drag('pointerdown',0,0);
@@ -125,7 +139,7 @@ assert.equal(get('menu').classList.contains('hidden'),false);
 assert.equal(g.state,'menu');
 assert.ok(g.camera.position.equals(poseBefore));
 assert.ok(g.world===worldBefore && g.enemies===castBefore);
-console.log('PASS gallery lighting hooks, four models, drag, scale, spin, return without map reset');
+console.log('PASS gallery lighting hooks, six models, three poses, drag, zoom, return without map reset');
 tick(3);
 const f3 = Object.assign(new Event('keydown'), {code:'F3'});
 window.dispatchEvent(f3);
@@ -247,15 +261,38 @@ for(let i=0;i<60;i++){g.update(1/60);shoulder.render(g,1/60);}
 assert.ok(courier.crouchT<.04 && courier.pelvis.position.y>-.1);
 console.log('PASS seated crouch, planted boots and rise');
 g.input.keys.add('KeyW');g.input.keys.add('ShiftLeft');
-const heels=[0,0];
+const heels=[0,0], contacts=[];
+const oldStep=g.audio.footstep;
+g.audio.footstep=(_,pan)=>contacts.push(Math.sign(pan));
+let flights=0, plants=0;
+const last=[null,null];
 for(let frame=0;frame<50;frame++){
+  const heard=contacts.length;
   g.update(1/60);shoulder.render(g,1/60);
+  if(contacts.length>heard) {
+    const side=contacts.at(-1);
+    assert.equal(side,g.player.stride.side);
+    assert.ok(courier.gait.feet.find(f=>f.side===side).planted,'sound lands on the support foot');
+  }
+  if(courier.gait.feet.every(f=>!f.planted))flights++;
+  const hand=courier.arms[1].wrist.getWorldPosition(courier.position.clone());
+  assert.ok(hand.distanceTo(courier.gun.localToWorld(courier.gun.userData.grips[1].clone()))<1e-5);
   for(const [i,leg] of courier.legs.entries()){
     const boot=leg.shoe.getWorldPosition(courier.position.clone());
     assert.ok(boot.y>.042 && boot.y<.39);
     heels[i]=Math.max(heels[i],boot.y);
+    const sole=courier.gait.feet[i];
+    const flat=frame>12 && sole.planted && Math.abs(sole.roll)<.0001;
+    if(flat && last[i]) {
+      assert.ok(boot.distanceTo(last[i])<.001,'flat sprint contact must not slide');
+      plants++;
+    }
+    last[i]=flat?boot:null;
   }
 }
+g.audio.footstep=oldStep;
+assert.ok(contacts.length>=3 && contacts.every((s,i)=>!i || s===-contacts[i-1]));
+assert.ok(flights>8 && plants>=2,'a sprint has flight and planted intervals');
 assert.ok(courier.gait.run>.95 && heels.every(y=>y>.23));
 g.input.clear();
 g.input.pressed.add('Space');

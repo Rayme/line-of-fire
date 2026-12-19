@@ -660,7 +660,7 @@ class Game {
     const dt = Math.min(0.05, elapsed);
     this.dt = dt;
     // Keep the score fed even while paused or on the title/showroom screens.
-    this.audio.updateMusic(dt, this.state);
+    this.audio.updateMusic(dt, this.state, !!this.endless);
     if (this.showroom.open) {
       this.showroom.render(this.renderer,this.camera.aspect,dt);
       this.input.endFrame();

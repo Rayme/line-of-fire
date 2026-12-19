@@ -1,48 +1,29 @@
-// Original background music for LINE OF FIRE, synthesized at runtime so the
-// single-file build still needs no audio assets or network. One 16-bar loop
-// in D minor at 92 BPM: pad, pulsing bass, kick/snare/hats, and a delayed
-// arpeggio. The loop is arranged in four 4-bar sections so the last half
-// carries more percussion than the first.
-//
-// Timing lives here rather than in the per-frame game loop: Game.loop only
-// calls AudioEngine.updateMusic(dt, state), which feeds a small look-ahead
-// scheduler. If the tab sleeps, update() re-syncs to the audio clock instead
-// of firing a burst of overdue notes.
+// “Blind Corner” — original score for LINE OF FIRE. The room already hums at
+// 46/69 Hz: write around that F# / C# instead of laying chords over it.
+const BPM = 80, STEP = 60 / BPM / 4, BARS = 16;
+const hz = note => 440 * 2 ** ((note - 69) / 12);
 
-const BPM = 92;
-const BARS = 16;
-const STEPS_PER_BAR = 16;
-const STEP_DURATION = 60 / BPM / 4; // one sixteenth note, seconds
-const LOOP_STEPS = BARS * STEPS_PER_BAR;
-const BUS_LEVEL = 1.9;
-
-// Two bars per chord. Notes stay in the D-minor family; the final A major
-// (C#) is the raised leading tone that turns the loop back to Dm.
-const CHORDS = [
-  { name: 'Dm', bass: 73.416, notes: [146.832, 174.614, 220.0, 293.665] },
-  { name: 'Bb', bass: 58.27,  notes: [146.832, 174.614, 233.082, 293.665] },
-  { name: 'F',  bass: 87.307, notes: [174.614, 220.0, 261.626, 349.228] },
-  { name: 'C',  bass: 65.406, notes: [130.813, 164.814, 195.998, 261.626] },
-  { name: 'Dm', bass: 73.416, notes: [146.832, 174.614, 220.0, 293.665] },
-  { name: 'Bb', bass: 58.27,  notes: [146.832, 174.614, 233.082, 293.665] },
-  { name: 'Gm', bass: 97.999, notes: [195.998, 233.082, 293.665, 391.995] },
-  { name: 'A',  bass: 110.0,  notes: [110.0, 138.591, 164.814, 220.0] },
+// Each pair is two bars of divisi strings. Upper entries trail the bass.
+const STRINGS = [[42,49], [42,50], [38,54], [37,52], [42,57], [42,56], [47,54], [37,53]];
+// Four-bar fragments: [sixteenth, MIDI note, touch]. C#–D, drop to A–G#;
+// the far side of the room answers in a lower register. Reframe the last
+// two phrases against a different bass line on the next pass.
+const PHRASES = [
+  [[3,61,9], [6,62,6], [8,57,8], [14,56,6], [29,54,5], [34,61,4], [49,64,6], [54,62,5]],
+  [[1,61,8], [7,57,5], [18,56,7], [21,57,4], [27,54,6], [44,52,5], [47,56,5], [58,61,7]],
+  [[0,66,7], [6,64,5], [11,61,8], [14,62,6], [16,57,8], [23,56,7], [38,54,5], [43,49,5], [55,56,4]],
+  [[5,57,6], [10,59,5], [13,61,7], [25,54,6], [39,56,6], [42,57,4], [48,53,6]],
+  [[2,54,7], [10,61,6], [15,62,7], [18,57,6], [27,56,5], [43,59,5], [50,57,4], [61,54,6]],
+  [[4,61,8], [7,62,5], [12,66,5], [23,61,6], [29,57,5], [35,56,6], [47,52,4], [54,53,6]],
 ];
-// Eight eighth-note bass pulses per bar: root, root, fifth, root, root,
-// root, octave, root. Ratios keep the movement musical without a scale lookup.
-const BASS_RATIOS = [1, 1, 1.5, 1, 1, 1, 2, 1];
-// Which chord tone the eighth-note arpeggio plays on each of its eight slots.
-const ARP_PATTERN = [0, 1, 2, 3, 2, 1, 2, 1];
-
+// The bow changes direction across the bar line; no continuous eighths.
+const STROKES = [[0,3,6,10,13], [0,5,7,11], [2,5,8,12,15], [1,4,6,9,14], [0,3,5,10,12,14]];
+// Partial: frequency ratio, amplitude, seconds to decay by 60 dB.
+const FELT = [[1,1,2.6], [1.003,.37,2], [2.002,.51,1.45], [3.009,.33,.92], [4.02,.18,.48], [6.08,.12,.22]];
+const STEEL = [[1,1,1.5], [2.01,.45,1.15], [2.72,.24,.63], [4.48,.15,.42], [6.8,.11,.25]];
 export const MUSIC = Object.freeze({
-  bpm: BPM,
-  bars: BARS,
-  stepsPerBar: STEPS_PER_BAR,
-  steps: LOOP_STEPS,
-  stepDuration: STEP_DURATION,
-  chords: CHORDS,
-  bassRatios: BASS_RATIOS,
-  arp: ARP_PATTERN,
+  bpm: BPM, bars: BARS, stepsPerBar: 16, steps: BARS * 16, stepDuration: STEP,
+  strings: STRINGS, phrases: PHRASES, strokes: STROKES,
 });
 
 export class Music {
@@ -50,257 +31,194 @@ export class Music {
     this.audio = audio;
     this.ctx = audio.ctx;
     this.bus = null;
-    this.started = false;
-    this.step = 0;
-    this.next = 0;
-    this.loops = 0;
-    this.scheduled = 0;
-    this.energy = 1;
-    this.targetEnergy = 1;
+    this.step = this.next = this.loops = this.scheduled = 0;
+    this.energy = this.pressure = this.salvo = 0;
+    this.lastShot = -Infinity;
+    this.endless = false;
   }
 
   start() {
-    if (this.started || !this.ctx || !this.audio.master) return;
-    this.started = true;
-    this.bus = this.ctx.createGain();
-    this.bus.gain.value = 0.0001;
-    this.bus.connect(this.audio.master);
-    const now = this.ctx.currentTime;
-    this.next = now + 0.12;
-    this.step = 0;
-    this.bus.gain.setValueAtTime(0.0001, now);
-    this.bus.gain.linearRampToValueAtTime(BUS_LEVEL * this.targetEnergy, now + 1.4);
+    const ctx = this.ctx;
+    if (this.bus || !ctx || !this.audio.master) return;
+    this.bus = this._gain(this.audio.master);
+    this.chase = this._gain(this.bus);
+    this.pit = this._gain(this.bus);
+    const harmonics = [0, 1, .61, .38, .16, .29, .12, .1, .15, .07, .05, .09, .04];
+    this.bow = ctx.createPeriodicWave(new Float32Array(harmonics.length), harmonics);
+
+    // A shared, dark stereo room. Shape two decorrelated tails from the
+    // engine's existing noise. Even the wet return stays inside the BGM bus.
+    const noise = this.audio.noiseBuffer.getChannelData(0);
+    const ir = ctx.createBuffer(2, Math.floor(ctx.sampleRate * 1.8), ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const out = ir.getChannelData(ch);
+      let v = 0;
+      for (let i = Math.floor(.032 * ctx.sampleRate); i < out.length; i++) {
+        v += .38 * (noise[ch ? noise.length - 1 - i : i] - v);
+        out[i] = v * (1 - i / out.length) ** 4 * 1.8 / Math.sqrt(ctx.sampleRate);
+      }
+    }
+    this.room = ctx.createConvolver();
+    this.room.normalize = false;
+    this.room.buffer = ir;
+    const cut = ctx.createBiquadFilter();
+    cut.type = 'highpass';
+    cut.frequency.value = 135;
+    this.room.connect(cut);
+    cut.connect(this.bus);
+    this.pit.connect(this.room);
+    this.next = ctx.currentTime + .08;
+    this.setEnergy(1);
   }
 
-  // Full energy while playing; menu, pause and result screens duck to ~60%.
+  _gain(dest) {
+    const g = this.ctx.createGain();
+    g.gain.value = 0;
+    g.connect(dest);
+    return g;
+  }
+
   setEnergy(target) {
-    target = Math.max(0, Math.min(1, Number(target) || 0));
-    if (Math.abs(target - this.targetEnergy) < 0.01) return;
-    this.targetEnergy = target;
-    if (!this.ctx || !this.bus) return;
-    const now = this.ctx.currentTime;
-    this.bus.gain.cancelScheduledValues(now);
-    this.bus.gain.setTargetAtTime(BUS_LEVEL * target, now, 0.25);
+    if (!this.bus || this.energy === target) return;
+    this.energy = target;
+    this.bus.gain.setTargetAtTime(target, this.ctx.currentTime, .32);
   }
 
-  update(dt, energy = 1) {
-    if (!this.ctx || !this.bus || this.ctx.state === 'closed') return;
-    this.setEnergy(energy);
+  // Only audible reports feed this envelope. A solitary shot draws a half
+  // response; a burst brings the whole desk in. No AI or proximity signals.
+  onShot() {
     const now = this.ctx.currentTime;
-    // A hidden tab pauses rAF; jump to the present instead of replaying old beats.
-    if (this.next < now - 0.5) this.next = now + 0.06;
-    while (this.next < now + 0.18) {
-      const t = this.next;
-      this.schedule(this.step, t);
-      this.step = (this.step + 1) % LOOP_STEPS;
-      if (this.step === 0) this.loops++;
-      this.next += STEP_DURATION;
+    this.salvo = Math.min(1, .52 + this.salvo * Math.exp((this.lastShot - now) / 1.7));
+    this.lastShot = now;
+  }
+
+  update(dt, energy = 1, endless = false) {
+    if (!this.bus || this.ctx.state === 'closed') return;
+    const now = this.ctx.currentTime;
+    this.setEnergy(energy);
+    if (energy < 1) this.lastShot = -Infinity;
+    const pressure = Math.max(endless ? .43 : 0, now - this.lastShot < 2.2 ? this.salvo : 0);
+    if (pressure !== this.pressure) {
+      this.chase.gain.setTargetAtTime(pressure, now, pressure > this.pressure ? .32 : energy < 1 ? .2 : 1.45);
+      this.pressure = pressure;
+    }
+    if (this.endless !== endless) {
+      this.pit.gain.setTargetAtTime(endless ? 1 : 0, now, endless ? .65 : .25);
+      this.endless = endless;
+    }
+    // Follow the audio clock, not capped frame deltas. Never catch up a
+    // suspended tab by firing a backlog of attacks on the same sample.
+    if (this.next < now - .09) this.next = now + .035;
+    while (this.next < now + .18) {
+      this.schedule(this.step, Math.max(this.next, now + .008));
+      this.scheduled++;
+      this.step = (this.step + 1) % MUSIC.steps;
+      if (!this.step) this.loops++;
+      this.next += STEP;
     }
   }
 
   schedule(step, t) {
-    if (!this.bus) return;
-    this.scheduled++;
-    const bar = Math.floor(step / STEPS_PER_BAR);
-    const s = step % STEPS_PER_BAR;
-    // 0-3: sparse opening · 4-7: backbeat enters · 8-11: full · 12-15: full + fill
-    const section = bar < 4 ? 0 : bar < 8 ? 1 : bar < 12 ? 2 : 3;
-    const chord = CHORDS[Math.floor(bar / 2) % CHORDS.length];
+    const bar = step >> 4, s = step % 16;
+    const [low, high] = STRINGS[bar >> 1];
+    if (step % 32 === 0) this._string(t, low, 6.9, .026, -.16);
+    if (step % 32 === 6) this._string(t, high, bar === 14 ? 3.9 : 5.6, .018, .32);
 
-    if (s === 0 && bar % 2 === 0) this._pad(chord, t, 2 * STEPS_PER_BAR * STEP_DURATION);
-
-    // Bass: eighth-note pulse on every even step.
-    if ((s & 1) === 0) {
-      const ratio = BASS_RATIOS[s >> 1];
-      this._bass(chord.bass * ratio, t, section === 0 ? 0.085 : 0.10);
+    const phrase = PHRASES[((bar >> 2) + 4 * this.loops) % PHRASES.length];
+    for (const [beat, note, touch] of phrase) {
+      if (beat === step % 64) this._key(t, note, .0051 * touch, beat < 28 ? -.21 : .34);
     }
 
-    // Kick: beats 1 and 3; soft syncopations once the backbeat is running.
-    if (s === 0 || s === 8) this._kick(t, section === 0 ? 0.12 : 0.145);
-    else if (s === 6 && section >= 1) this._kick(t, 0.05);
-    else if (s === 14 && section >= 2) this._kick(t, 0.04);
-
-    // Snare: beats 2 and 4 from bar 5 onward, plus a turnaround fill in bar 16.
-    if ((s === 4 || s === 12) && section >= 1) this._snare(t, section >= 2 ? 0.052 : 0.042);
-    if (bar === 15 && (s === 13 || s === 15)) this._snare(t, 0.032);
-
-    // Hats: offbeat eighths throughout; quiet sixteenths in the second half.
-    if (s === 2 || s === 6 || s === 10 || s === 14) {
-      this._hat(t, s === 14 ? 0.016 : 0.011, s === 14 && section >= 2, s < 8 ? -0.18 : 0.18);
-    } else if ((s & 1) === 1 && section >= 2) {
-      this._hat(t, 0.0055, false, (s & 2) ? 0.22 : -0.22);
+    const pattern = STROKES[(bar + BARS * this.loops) % STROKES.length];
+    const i = pattern.indexOf(s);
+    if (i >= 0 && (this.pressure || this.chase.gain.value > .01)) {
+      const accent = i === 0 || i === 3;
+      const note = i === 2 ? low + 12 : i === 4 ? high : low;
+      this._string(t + (accent ? 0 : .012), note, accent ? .46 : .29, accent ? .11 : .064, 0, this.chase);
+      if (i === 0 || (i === 3 && bar % 2)) this._skin(t, i === 0 ? .107 : .068);
     }
-
-    // Arp: the moving hook, one note per eighth; the slap-back delay is its echo.
-    if ((s & 1) === 0) {
-      const freq = chord.notes[ARP_PATTERN[s >> 1]];
-      this._arp(freq, t, 0.30, section === 0 ? 0.024 : 0.031, (s & 2) ? 0.14 : -0.14);
+    // Muted steel answers a sixteenth behind the bow in the Pit.
+    if (this.endless && (s === pattern[1] + 1 || s === pattern[3] + 1 || (s === 14 && !(bar % 2)))) {
+      this._key(t + .015, s < 8 ? high : low + 12, s < 8 ? .069 : .057, .14, this.pit);
     }
   }
 
-  _out(node, send = 0, pan = 0) {
-    let tail = node;
-    if (pan && typeof this.ctx.createStereoPanner === 'function') {
-      const p = this.ctx.createStereoPanner();
-      p.pan.value = Math.max(-1, Math.min(1, pan));
-      tail.connect(p);
-      tail = p;
-    }
-    tail.connect(this.bus);
-    if (send > 0 && this.audio.delaySend) {
-      const s = this.ctx.createGain();
-      s.gain.value = send;
-      tail.connect(s);
-      s.connect(this.audio.delaySend);
-    }
+  _out(dest, pan) {
+    const p = this.ctx.createStereoPanner();
+    p.pan.value = pan;
+    p.connect(dest);
+    if (dest === this.bus) p.connect(this.room);
+    return p;
   }
 
-  _noise(t, { dur, vol, freq, q = 1, type = 'highpass', pan = 0, send = 0, attack = 0.002 }) {
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.audio.noiseBuffer;
-    src.loop = true;
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = type;
-    filter.frequency.value = freq;
-    filter.Q.value = q;
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
+  _string(t, note, dur, vol, pan, dest = this.bus) {
+    const long = dest === this.bus;
+    const attack = long ? dur * .31 : .034;
+    const g = this._gain(this._out(dest, pan));
+    g.gain.setValueAtTime(0, t);
     g.gain.linearRampToValueAtTime(vol, t + attack);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    src.connect(filter);
-    filter.connect(g);
-    this._out(g, send, pan);
-    src.start(t);
-    src.stop(t + dur + 0.03);
-  }
-
-  _pad(chord, t, dur) {
-    // Four detuned voices through a dark low-pass; the top voice is a triangle
-    // for a little warmth over the saws.
-    chord.notes.forEach((freq, i) => {
-      const osc = this.ctx.createOscillator();
-      osc.type = i === 3 ? 'triangle' : 'sawtooth';
-      osc.frequency.value = freq;
-      osc.detune.value = i % 2 ? 6 : -6;
-      const filter = this.ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = 470;
-      filter.Q.value = 0.55;
-      const g = this.ctx.createGain();
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.linearRampToValueAtTime(0.032, t + 1.25);
-      g.gain.setValueAtTime(0.032, t + dur - 0.3);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 1.15);
-      osc.connect(filter);
-      filter.connect(g);
-      this._out(g, 0.10, [-0.22, 0, 0.2, 0.1][i]);
-      osc.start(t);
-      osc.stop(t + dur + 1.2);
-    });
-  }
-
-  _bass(freq, t, vol = 0.1, dur = 0.23) {
-    const osc = this.ctx.createOscillator();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(freq, t);
+    if (long) g.gain.linearRampToValueAtTime(vol * .66, t + dur * .78);
+    g.gain.linearRampToValueAtTime(0, t + dur);
     const filter = this.ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.Q.value = 0.85;
-    filter.frequency.setValueAtTime(300, t);
-    filter.frequency.exponentialRampToValueAtTime(120, t + dur);
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(vol, t + 0.008);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.03);
-    osc.connect(filter);
+    filter.Q.value = .35;
+    filter.frequency.setValueAtTime(260, t);
+    filter.frequency.linearRampToValueAtTime(long ? 920 : 1550, t + attack);
+    filter.frequency.exponentialRampToValueAtTime(210, t + dur);
     filter.connect(g);
-    this._out(g, 0, 0);
-    osc.start(t);
-    osc.stop(t + dur + 0.05);
+    // Rosin follows the same moving filter and envelope as the string.
+    const hair = this.ctx.createBufferSource(), grain = this._gain(filter);
+    hair.buffer = this.audio.noiseBuffer;
+    hair.loop = true;
+    hair.playbackRate.value = .78 + .03 * (note % 9);
+    grain.gain.value = long ? .19 : .32;
+    hair.connect(grain);
+    hair.start(t, t % 1.9);
+    hair.stop(t + dur);
+    for (const side of long ? [-1, 1] : [1]) {
+      const o = this.ctx.createOscillator();
+      o.setPeriodicWave(this.bow);
+      o.frequency.value = hz(note);
+      o.detune.setValueAtTime(side * (long ? 8 : 14), t);
+      o.detune.linearRampToValueAtTime(side * 3, t + attack);
+      o.detune.linearRampToValueAtTime(side * 6, t + dur);
+      o.connect(filter);
+      o.start(t);
+      o.stop(t + dur + .01);
+    }
   }
 
-  _kick(t, vol = 0.14) {
-    const osc = this.ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(128, t);
-    osc.frequency.exponentialRampToValueAtTime(43, t + 0.15);
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(vol, t + 0.006);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.27);
-    osc.connect(g);
-    this._out(g, 0, 0);
-    osc.start(t);
-    osc.stop(t + 0.3);
-    this._noise(t, { dur: 0.03, vol: vol * 0.22, freq: 240, q: 0.7, type: 'lowpass', attack: 0.001 });
+  // Felted, slightly stretched strings. Upper partials die before the body.
+  _key(t, note, vol, pan, dest = this.bus) {
+    const p = this._out(dest, pan);
+    const f = hz(note);
+    for (const [ratio, gain, life] of dest === this.pit ? STEEL : FELT) {
+      const o = this.ctx.createOscillator(), g = this._gain(p);
+      o.frequency.value = f * ratio;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(vol * gain, t + .012);
+      g.gain.exponentialRampToValueAtTime(vol * gain * .001, t + life);
+      o.connect(g);
+      o.start(t);
+      o.stop(t + life + .01);
+    }
   }
 
-  _snare(t, vol = 0.05) {
-    this._noise(t, { dur: 0.15, vol, freq: 1700, q: 0.85, type: 'bandpass', send: 0.16, attack: 0.002 });
-    this._noise(t, { dur: 0.04, vol: vol * 0.5, freq: 4800, q: 0.8, type: 'highpass', attack: 0.001 });
-    const osc = this.ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(185, t);
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(vol * 0.35, t + 0.004);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
-    osc.connect(g);
-    this._out(g, 0, 0);
-    osc.start(t);
-    osc.stop(t + 0.1);
-  }
-
-  _hat(t, vol = 0.012, open = false, pan = 0.18) {
-    this._noise(t, {
-      dur: open ? 0.09 : 0.026,
-      vol,
-      freq: 7200,
-      q: 0.7,
-      type: 'highpass',
-      pan,
-      send: 0.03,
-      attack: 0.001,
-    });
-  }
-
-  _arp(freq, t, dur = 0.30, vol = 0.031, pan = 0) {
-    const osc = this.ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(freq, t);
-    const upper = this.ctx.createOscillator();
-    upper.type = 'sine';
-    upper.frequency.setValueAtTime(freq * 2, t);
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.Q.value = 0.7;
-    filter.frequency.setValueAtTime(2300, t);
-    filter.frequency.exponentialRampToValueAtTime(760, t + dur);
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(vol, t + 0.006);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    const upperGain = this.ctx.createGain();
-    upperGain.gain.value = 0.22;
-    osc.connect(filter);
-    upper.connect(upperGain);
-    upperGain.connect(filter);
-    filter.connect(g);
-    this._out(g, 0.34, pan);
-    osc.start(t);
-    upper.start(t);
-    osc.stop(t + dur + 0.04);
-    upper.stop(t + dur + 0.04);
+  _skin(t, vol) {
+    const o = this.ctx.createOscillator(), g = this._gain(this.chase);
+    o.frequency.setValueAtTime(88, t);
+    o.frequency.exponentialRampToValueAtTime(58, t + .105);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t + .014);
+    g.gain.exponentialRampToValueAtTime(.0001, t + .49);
+    o.connect(g);
+    o.start(t);
+    o.stop(t + .5);
   }
 
   get debugState() {
     return {
-      ready: !!this.bus,
-      step: this.step,
-      loops: this.loops,
-      scheduled: this.scheduled,
-      energy: this.targetEnergy,
-      next: +this.next.toFixed(3),
+      ready: !!this.bus, step: this.step, loops: this.loops, scheduled: this.scheduled,
+      energy: this.energy, pressure: this.pressure, endless: this.endless, next: +this.next.toFixed(3),
     };
   }
 }

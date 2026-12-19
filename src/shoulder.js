@@ -12,8 +12,8 @@ const {damp,clamp,lerp,smoothstep}=THREE.MathUtils;
 
 // Render-only character. No enemy logic, proxy volumes or extra camera in the
 // scene graph. Both views use the same player movement and interaction ray.
-class Runner {
-  constructor(scene,viewmodel) {
+export class Runner {
+  constructor(scene,viewmodel,id='runner') {
     this.visual=new THREE.Group();
     this.visual.name='courier';
     this.position=this.visual.position;
@@ -22,8 +22,42 @@ class Runner {
     this.upperBody.position.y=-1;
     this.visual.add(this.leanPivot);
     this.leanPivot.add(this.upperBody);
-    this.world={id:'runner'};
+    this.world={id};
     costume({enemy:this,variant:0,elite:false});
+    if(id==='runner') this.dressCourier();
+    this.gun=buildSidearm({animated:true});
+    if(viewmodel) {
+      this.flash=viewmodel.flash.clone();
+      this.flash.material=viewmodel.flashMat.clone();
+      this.flash.material.depthTest=true;
+      this.gun.add(this.flash);
+    }
+    this.level=new THREE.Quaternion();
+    this.direction=new THREE.Euler();
+    this.aim=new THREE.Quaternion();
+    this.pocket=new THREE.Quaternion().setFromEuler(new THREE.Euler(.14,.2,-.4));
+    this.incoming=this.gun.userData.magazine.clone();
+    this.outgoing=this.gun.userData.magazine.clone();
+    for(const part of [this.incoming,this.outgoing]){
+      part.scale.setScalar(.52);
+      part.visible=false;
+      this.upperBody.add(part);
+    }
+    this.gun.scale.setScalar(.52);
+    this.upperBody.add(this.gun);
+    this.gait=new Gait(this.position);
+    this.weaponRaise=this.patch?.8:0;this.attention=0;
+    this.shadow=new THREE.Mesh(new THREE.CircleGeometry(.38,20),
+      new THREE.MeshBasicMaterial({color:0x060910,transparent:true,opacity:.36,depthWrite:false}));
+    this.shadow.rotation.x=-Math.PI/2;
+    this.shadow.position.y=.021;
+    this.shadow.scale.set(.8,.92,1);
+    this.visual.add(this.shadow);
+    this.visual.visible=false;
+    scene.add(this.visual);
+  }
+
+  dressCourier() {
     const trim=new Etching(), band=new Etching();
     // Folded wing patch and twin stitched straps follow the curvature of the back.
     for(const s of [-1,1]) {
@@ -41,41 +75,14 @@ class Runner {
     }
     band.mount(this.headVisual,'comms');
     this.patch=trim.mount(this.upperBody,'courier-braid').children.find(c=>c.material.isMeshBasicMaterial);
-    this.gun=buildSidearm({animated:true});
-    this.flash=viewmodel.flash.clone();
-    this.flash.material=viewmodel.flashMat.clone();
-    this.flash.material.depthTest=true;
-    this.gun.add(this.flash);
-    this.level=new THREE.Quaternion();
-    this.direction=new THREE.Euler();
-    this.aim=new THREE.Quaternion();
-    this.pocket=new THREE.Quaternion().setFromEuler(new THREE.Euler(.14,.2,-.4));
-    this.incoming=this.gun.userData.magazine.clone();
-    this.outgoing=this.gun.userData.magazine.clone();
-    for(const part of [this.incoming,this.outgoing]){
-      part.scale.setScalar(.52);
-      part.visible=false;
-      this.upperBody.add(part);
-    }
-    this.gun.scale.setScalar(.52);
-    this.upperBody.add(this.gun);
-    this.gait=new Gait(this.position);
-    this.weaponRaise=.8;this.attention=0;
-    this.shadow=new THREE.Mesh(new THREE.CircleGeometry(.38,20),
-      new THREE.MeshBasicMaterial({color:0x060910,transparent:true,opacity:.36,depthWrite:false}));
-    this.shadow.rotation.x=-Math.PI/2;
-    this.shadow.position.y=.021;
-    this.shadow.scale.set(.8,.92,1);
-    this.visual.add(this.shadow);
-    this.visual.visible=false;
-    scene.add(this.visual);
+    this.patch.material.color.setHex(0x69dedf);
   }
 
   update(p,dt) {
     this.visual.visible=true;
     this.position.copy(p.position);
     this.visual.rotation.y=this.yaw=p.yaw;
-    this.moveSpeed=p.grounded?p.horizontalSpeed:0;
+    this.airborne=!p.grounded;
     this.shadow.visible=p.grounded;
     const drop=p.eyeStand-p.eyeHeight;
     const tuck=clamp(drop/(p.eyeStand-p.eyeCrouch),0,1);
@@ -83,14 +90,14 @@ class Runner {
     const lean=p.peekAmount;
     const x=lean*.16;
     this.attention=p.flashTimer>0?1.45:Math.max(0,this.attention-dt);
-    const ready=p.reloading||this.attention>0?1:p.sprinting?0:p.weaponObstructed?.39:.79;
+    const ready=p.reloading||this.attention>0?1:p.sprinting||!this.patch?0:p.weaponObstructed?.39:.79-.125*this.gait.weight;
     this.weaponRaise=damp(this.weaponRaise,ready,this.attention>0?39:17,dt);
     this.pelvis.position.set(x,-drop,0);
     this.coatTail.scale.y=1-tuck*.75;
     this.leanPivot.position.set(x,1-drop,0);
     this.leanPivot.rotation.z=-lean*.52;
     const landing=clamp(-p.landingDip/.035,0,1)*(1-tuck);
-    this.gait.update(this,dt,lean,landing,drop);
+    this.gait.update(this,dt,lean,landing,drop,p.stride);
     // Keep the head level through a stride. Looking up/down is shared
     // between the spine and neck rather than twisting the entire body.
     const pitch=clamp(p.pitch,-1.18,1.18);
@@ -114,12 +121,16 @@ class Runner {
     this.leanPivot.rotation.y-=present*.36;
     this.headVisual.rotation.x-=.27*present;
     this.headVisual.rotation.y+=.24*present;
+    // Let the carrying hand travel in a lower, shorter arc than the free one.
+    const stride=this.gait.weight;
+    const carryY=.87+.06*stride+.105*running+.05*swing*swing-(.05+.092*running)*swing;
     this.gun.position.set(
-      lerp(.28,.047,up)+.157*present,
-      lerp(1.015,1.34,up)+pitch*.15*up+.19*tuck*up+.046*present+.022*tap+breath,
-      lerp(-.205,-.467,up)+p.recoil*.07+.144*present+running*swing*.13*(1-up)+.058*tuck*up);
-    this.gun.rotation.set(pitch*.65*up+p.recoil*.18-.82*(1-up)+.27*present,
-      -.05-.52*present,-.74*present+.04*swing);
+      lerp(.299,.047,up)+.157*present+.018*swing*(1-up),
+      lerp(carryY,1.34,up)+pitch*.15*up+.19*tuck*up+.046*present+.022*tap+breath
+        +.33*this.gait.heave*(1-present),
+      lerp(-.145-.038*running+swing*(.15+.09*running),-.467,up)+p.recoil*.07+.144*present+.058*tuck*up);
+    this.gun.rotation.set(pitch*.65*up+p.recoil*.18-(.84-.17*running+.31*swing)*(1-up)+.27*present,
+      -.05-.52*present,-.74*present+.065*swing);
     // Cancel the spine's bend when the hands come up. Otherwise the
     // standing and crouching silhouettes point in different directions.
     const level=smoothstep(up,.51,.96)*(1-present);
@@ -127,12 +138,14 @@ class Runner {
     this.direction.set(pitch+p.recoil*.18,0,-lean*.08);
     this.aim.setFromEuler(this.direction);
     this.gun.quaternion.slerp(this.level.multiply(this.aim),level);
-    const fx=p.weapon.userData;
-    this.flash.visible=fx.flash.visible;
-    this.flash.material.opacity=fx.flashMat.opacity;
-    this.flash.material.rotation=fx.flashMat.rotation;
-    this.flash.scale.copy(fx.flash.scale);
-    this.gun.userData.slide.position.z=fx.slide.position.z;
+    if(this.flash) {
+      const fx=p.weapon.userData;
+      this.flash.visible=fx.flash.visible;
+      this.flash.material.opacity=fx.flashMat.opacity;
+      this.flash.material.rotation=fx.flashMat.rotation;
+      this.flash.scale.copy(fx.flash.scale);
+      this.gun.userData.slide.position.z=fx.slide.position.z;
+    }
     this.gun.visible=!p.weaponObstructed || p.reloading;
     this.gun.updateMatrix();
     // Sample the same normalized events as the first-person rig. No
@@ -155,7 +168,10 @@ class Runner {
       const goal=this.gun.userData.grips[left?0:1].clone().applyMatrix4(this.gun.matrix);
       const orientation=this.gun.quaternion.clone();
       if(left){
-        const loose=v(-.302,.865+.09*running+.052*Math.abs(swing),-.155-swing*.206);
+        const loose=v(-.303+.041*swing,.804+.074*swing*swing+.16*running+.204*running*swing,
+          -.08-.095*running-swing*(.193+.109*running));
+        // Relax the empty hand with the forearm instead of mirroring the gun.
+        orientation.setFromEuler(this.direction.set(.35+.38*swing,-.3,-.13)).slerp(this.gun.quaternion,support);
         const follow=smoothstep(support,0,1);
         goal.x=lerp(loose.x,goal.x,smoothstep(follow,.3,1));
         goal.y=lerp(loose.y,goal.y,smoothstep(follow,0,.74));
@@ -206,7 +222,8 @@ export class Shoulder {
     if(!this.enabled || game.state==='menu' || p.dead || (!p.reloading && p.adsT>.08)) return first();
     const cam=this.camera;
     this.offset=damp(this.offset,this.side,13,dt);
-    const boom=v(.73*this.offset,.44,2.66).applyQuaternion(eye.quaternion);
+    // Leave room for the trailing boot without changing the gameplay ray.
+    const boom=v(.78*this.offset,.44,3.08+.16*p.stride.run).applyQuaternion(eye.quaternion);
     const limit=sweepFraction(world,eye.position,boom,.21);
     this.length=Math.min(limit,damp(this.length,limit,7,dt));
     if(this.length<.32) return first();

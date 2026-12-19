@@ -1,4 +1,5 @@
 import { ReloadPose, reloadCues } from './reload.js';
+import { Stride } from './gait.js';
 import * as THREE from 'three';
 import { peekOffset, sweepFraction } from './peek.js';
 import { buildSidearm } from './weapon-model.js';
@@ -124,7 +125,7 @@ export class Player {
     this.stepOffset=0;
     this.bank=0;
     this.jumpBuffer=0;
-    this.stepTimer=0;
+    this.stride=new Stride();
     this.bobTime = 0;
     this.time = 0;
 
@@ -213,7 +214,7 @@ export class Player {
     this.stepOffset=0;
     this.bank=0;
     this.jumpBuffer=0;
-    this.stepTimer=0;
+    this.stride=new Stride();
     this.bobTime = 0;
     this.ammo = this.magSize;
     this.reloading = false;
@@ -291,9 +292,10 @@ export class Player {
   }
 
   updateCamera(dt) {
-    const bobStrength = this.dead ? 0 : (this.grounded ? Math.min(1, this.horizontalSpeed / 5.5) : 0) * (this.aiming ? 0.22 : 1);
-    const bobY = Math.sin(this.bobTime * 2.0) * 0.016 * bobStrength;
-    const bobX = Math.cos(this.bobTime) * 0.014 * bobStrength;
+    const {weight,run}=this.stride;
+    const bobStrength=this.dead?0:weight*(1-.82*this.adsT);
+    const bobY=-Math.cos(2*this.bobTime-.74-.52*run)*(.006+.009*run)*bobStrength;
+    const bobX=Math.sin(this.bobTime+.46*run)*(.011+.003*run)*bobStrength;
     const wobble = this.woundLevel >= 2 ? Math.sin(this.time * 2.3) * 0.012 : this.woundLevel >= 1 ? Math.sin(this.time * 1.7) * 0.005 : 0;
 
     const shakeX = this.shake * (Math.random() - 0.5) * 0.03;
@@ -302,7 +304,8 @@ export class Player {
 
     this.getEyePosition(this.camera.position);
     // Cosmetic bob/shake is swept as well so a leaning camera cannot clip a corner.
-    const cosmetic=V(bobX+shakeX,bobY+this.landingDip+shakeY,0).multiplyScalar(this.motion);
+    const cosmetic=V(bobX*Math.cos(this.yaw)+shakeX,bobY+this.landingDip+shakeY,
+      -bobX*Math.sin(this.yaw)).multiplyScalar(this.motion);
     cosmetic.y+=this.stepOffset;
     this.camera.position.addScaledVector(cosmetic,sweepFraction(this.world,this.camera.position,cosmetic,0.17));
     this.roll = -this.peekAmount*0.16 + this.motion*(this.bank+wobble+shakeRoll) + this.deathRoll;
@@ -466,17 +469,13 @@ export class Player {
     if(supported && this.grounded)
       this.stepOffset=THREE.MathUtils.clamp(this.stepOffset+oldFloor-this.position.y,-.31,.31);
     this.stepOffset=damp(this.stepOffset,0,17,dt);
-    // Distance-driven beats align the footfall and view dip across frame rates.
-    if(this.grounded && this.horizontalSpeed>1.2) {
-      const stride=this.sprinting?1.96:this.crouching?1.23:1.73;
-      const travel=this.horizontalSpeed*dt/stride;
-      this.bobTime+=travel*Math.PI;
-      this.stepTimer-=travel;
-      if(this.stepTimer<=0) {
-        this.audio.footstep(this.sprinting?1.55:this.crouching ? .55 : 1,Math.cos(this.bobTime)*.12);
-        this.stepTimer+=1;
-      }
-    } else this.stepTimer=Math.min(.38,this.stepTimer);
+    // Advance once, not once per render. Footfalls, weapon and shoulder rig
+    // share the contact, including when the camera changes mid-stride.
+    const beat=this.stride;
+    const foot=beat.advance(dt,this.grounded?this.position.x-prevX:0,
+      this.grounded?this.position.z-prevZ:0,this.yaw,(this.eyeStand-this.eyeHeight)/(this.eyeStand-this.eyeCrouch));
+    this.bobTime=(beat.phase+(beat.side<0?1:0))*Math.PI;
+    if(foot && this.horizontalSpeed>1.2) this.audio.footstep(this.sprinting?1.55:this.crouching?.55:1,foot*.12);
 
     // ---- weapon state ----
     if (this.reloading) {
@@ -561,9 +560,9 @@ export class Player {
     this.weapon.rotation.copy(this.weaponReadyRotation);
     const ads = this.adsT;
     const base = new THREE.Vector3().lerpVectors(this.weaponHome, this.weaponAds, ads);
-    const bobAmp = (1 - ads * 0.72) * Math.min(1, this.horizontalSpeed / 5.5);
-    const bobX = Math.cos(this.bobTime) * 0.012 * bobAmp;
-    const bobY = Math.abs(Math.sin(this.bobTime)) * 0.012 * bobAmp;
+    const bobAmp=(1-ads*.86)*this.stride.weight*this.motion;
+    const bobX=Math.sin(this.bobTime+.23)*(.013+.016*this.stride.run)*bobAmp;
+    const bobY=-Math.cos(this.bobTime*2-.36)*(.009+.014*this.stride.run)*bobAmp;
     const swayX = -this.lookSwayX * 0.022 * (1 - ads * 0.7);
     const swayY = this.lookSwayY * 0.018 * (1 - ads * 0.7);
     const sprintTilt = this.sprinting ? 1 : 0;
@@ -575,7 +574,7 @@ export class Player {
     target.y -= Math.abs(peek)*0.018*(1-ads);
     target.z -= Math.abs(peek)*0.045;
     target.y += bobY + swayY - sprintTilt * 0.06;
-    target.z += this.recoil * 0.085 + sprintTilt * 0.035;
+    target.z += this.recoil * 0.085 + sprintTilt * (.035 + bobX*.62);
 
     this.weapon.position.lerp(target, 1 - Math.exp(-18 * dt));
     this.weapon.rotation.x = damp(this.weapon.rotation.x, 0.012 + this.recoil * 0.1 - sprintTilt * 0.22, 16, dt);

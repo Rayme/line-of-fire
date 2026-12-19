@@ -26,7 +26,7 @@ export class AudioEngine {
       if (this.ctx.state === 'suspended') this.ctx.resume();
       return;
     }
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
     if (!AudioCtx) return;
     try {
       this.ctx = new AudioCtx();
@@ -70,12 +70,10 @@ export class AudioEngine {
     this.bgm.start();
   }
 
-  // state comes from Game.loop: full level while playing, ducked on menus,
-  // pause and result screens. No-op when Web Audio is unavailable.
-  updateMusic(dt, state = 'playing') {
-    if (!this.bgm) return;
-    const full = state === 'playing' || state === 'dying' || state === 'victory';
-    this.bgm.update(dt, full ? 1 : 0.6);
+  // Only the active run gets the pursuit layers; let the result cues breathe.
+  updateMusic(dt, state = 'playing', endless = false) {
+    const playing = state === 'playing';
+    this.bgm?.update(dt, playing ? 1 : .52, playing && endless);
   }
 
   buildNoise(seconds) {
@@ -205,8 +203,10 @@ export class AudioEngine {
   setMuted(muted) {
     this.muted = muted;
     if (this.master && this.ctx) {
-      this.master.gain.cancelScheduledValues(this.time);
-      this.master.gain.linearRampToValueAtTime(muted ? 0.0001 : 0.58, this.time + 0.08);
+      const now = this.time, gain = this.master.gain, level = gain.value;
+      gain.cancelScheduledValues(now);
+      gain.setValueAtTime(level, now);
+      gain.linearRampToValueAtTime(muted ? 0 : 0.58, now + 0.08);
     }
   }
 
@@ -221,6 +221,7 @@ export class AudioEngine {
 
   gunshot(player = true, pan = 0, distance = 0) {
     if (!this.ready) return;
+    this.bgm?.onShot();
     if (player) {
       this.noise({ dur: 0.16, vol: 0.36, freq: 1100, q: 0.6, type: 'bandpass', send: 0.35, rate: 1.6 });
       this.noise({ dur: 0.055, vol: 0.22, freq: 3100, q: 1.5, type: 'highpass', send: 0.18 });

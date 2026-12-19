@@ -683,7 +683,9 @@ export class Enemy {
     this.gun.position.z-=Math.abs(peek)*0.01;
     this.gait.update(this,dt,amount);
     this.leanPivot.position.y+=breathing;
-    this.gun.position.z+=this.gait.arm*.081*(1-this.weaponRaise);
+    const carry=1-this.weaponRaise;
+    this.gun.position.z+=this.gait.arm*(this.alerted?.066:.142)*carry;
+    this.gun.position.y+=(this.gait.heave*.34+Math.abs(this.gait.arm)*.036)*carry;
     this.gunReadyPosition=this.gun.position.clone();
     // A style may add its own pose adjustments (coat panels, hat tilt, ...).
     if (this.stylePose) this.stylePose(this);
@@ -693,7 +695,9 @@ export class Enemy {
     const support=THREE.MathUtils.smoothstep(this.weaponRaise,0.12,0.75);
     for (const arm of this.arms) {
       const grip=this.upperBody.worldToLocal(this.gun.localToWorld(this.gun.userData.grips[arm.side<0?0:1].clone()));
-      const relaxed=V(arm.side*.297,.795+.055*Math.abs(this.gait.arm),-.105-this.gait.arm*.164);
+      const {arm:swing,weight,run}=this.gait;
+      const relaxed=V(arm.side*(.297+.018*weight),
+        .795+.088*Math.abs(swing)+.104*run,.014-.099*(1-weight)-swing*(.215+.073*run));
       const target=grip.clone();
       if(arm.side<0) {
         // Bring the support hand forward before it crosses the waist.

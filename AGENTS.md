@@ -21,7 +21,8 @@ LINE OF FIRE is a self-contained, offline-capable 3D first-person shooter built 
 | Collision, ray/sight queries, interior training map, materials | `src/world.js` |
 | First-person movement, camera, Q/E lean, weapon pose, player damage | `src/player.js`, `src/peek.js` |
 | Enemy models, vision, Mozambique AI, cover/peek behavior, hitboxes | `src/enemies.js`, `src/tactics.js` |
-| Jointed arm/hand rig and chest geometry | `src/character-rig.js` |
+| Jointed arm/hand rig, stride clock, planted soles, two-bone IK | `src/character-rig.js`, `src/gait.js` |
+| Default costume, cut patterns, shoulder view and motion gallery | `src/guards/masquerade.js`, `src/guards/tailoring.js`, `src/shoulder.js`, `src/showroom.js` |
 | Sidearm mesh and first-person weapon volumes | `src/weapon-model.js`, `src/weapon-collision.js` |
 | HUD, menus, pause, results | `src/ui.js`, `src/index.html`, `src/style.css` |
 | Procedural audio, synthesized BGM and its look-ahead scheduler | `src/audio.js`, `src/music.js` |
@@ -69,7 +70,7 @@ Do not break these when changing art or layout:
 10. **Performance target:** keep the arena playable at 60 fps on a normal desktop GPU.
 11. **Debug API:** keep `window.__LOF` working for automated browser testing unless the user explicitly asks to remove it.
 12. **Endless (深井) has no exit, checkpoint or victory.** Death alone ends the run; the director keeps 4–8 guards live, refills after kills, and retires corpses. Keep `world.spawnPoints` inside `world.arenaZone`, `world.maxGuards` large enough for live guards + corpses, and the director gated off when `debugNoAI` is true. It writes `lof.endless.v1` and `lof.badges.v1.endless` only for eligible runs.
-13. **Music stays procedural and offline.** `src/music.js` synthesizes the one shared 16-bar BGM loop at runtime; no audio files/CDN. Keep its nodes on `Music.bus` → `AudioEngine.master` so `M` mutes it with the sound effects, and keep `Game.loop` feeding `AudioEngine.updateMusic(dt, state)` (full in play, ducked on menu/pause/results). The first gesture unlocks audio via `wakeAudio`; node tests run with no AudioContext, so `init()`/`updateMusic()` must stay no-ops without Web Audio.
+13. **Music stays procedural and offline.** `src/music.js` synthesizes a shared 16-bar foundation, rotating phrases, gunshot-responsive dynamics and a Pit layer; no audio files/CDN or hidden AI cues. Keep all paths on `Music.bus` → `AudioEngine.master` so `M` mutes them with the sound effects, and keep `Game.loop` feeding `AudioEngine.updateMusic(dt, state, endless)` (full in play, ducked elsewhere). The first gesture unlocks audio via `wakeAudio`; node tests run with no AudioContext, so `init()`/`updateMusic()` must stay no-ops without Web Audio.
 
 ## Verification
 

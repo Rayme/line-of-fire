@@ -50,7 +50,7 @@ export class DistantCast {
     for (const {hip,knee,shoe} of e.legs) {
       this.part(hip,0,-.21,0,.17,.42,.22,dark);
       this.part(knee,0,-.2,0,.165,.4,.215,dark);
-      this.part(shoe,0,0,0,.14,.1,.273,dark);
+      this.part(shoe,0,0,-.056,.14,.1,.273,dark);
     }
     for(const {shoulder,elbow,wrist} of e.arms) {
       this.part(shoulder,0,-.16,0,.155,.345,.165,fabric);

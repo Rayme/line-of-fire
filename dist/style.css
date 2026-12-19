@@ -1173,7 +1173,8 @@ kbd { display:inline-block; min-width:58px; padding:4px; border:1px solid #818d9
   pointer-events:auto; background:#09131dd1; border:1px solid #a7c4d34d;
   padding:11px 17px; min-width:48px; cursor:pointer;
 }
-#showroom button:hover,#showroom button:focus-visible { background:#f7dfb0; color:#151820; }
+#showroom #show-motion { color:#a1e4df; border-color:#7cbfc285; }
+#showroom button:hover,#showroom button:focus-visible,#showroom #show-motion:is(:hover,:focus-visible) { background:#f7dfb0; color:#151820; }
 .show-title {
   position:absolute; left:var(--margin); top:43%; pointer-events:none;
   text-shadow:0 2px 8px black; white-space:pre;
@@ -1191,7 +1192,8 @@ kbd { display:inline-block; min-width:58px; padding:4px; border:1px solid #818d9
 @media(max-width: 520px) {
   .menu-header { flex-wrap:wrap; row-gap:9px; }
   .utilities { gap:9px; }
-  #showroom button { padding:9px 12px; }
+  #showroom button { padding:9px 8px; min-width:34px; font-size:12px; }
+  #showroom footer div { display:flex; gap:3px; }
   #showroom header { font-size:11px; }
 }
 @media(max-height: 510px) {

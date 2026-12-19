@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { build } from './guards/masquerade.js';
+import { Runner } from './shoulder.js';
 import { buildSidearm } from './weapon-model.js';
 import { Etching, TAU, arc } from './engraving.js';
 
@@ -8,8 +8,11 @@ const entries=[
   ['eclipse','ECLIPSE','日蚀','石墨黑漆  /  象牙白珐琅'],
   ['interior','WARDEN','守库人','分片面甲  /  石青短装'],
   ['hotel','VALET','夜侍','礼帽  /  绛红燕尾服'],
-  ['meridian','ORACLE','观星者','日轮冠饰  /  孔雀蓝披领']
+  ['meridian','ORACLE','观星者','日轮冠饰  /  孔雀蓝披领'],
+  ['harbor','PILOT','引航员','黄铜面具  /  海青短装'],
+  ['runner','COURIER','信使','折翼绣线  /  蓝黑短装']
 ];
+const motions=['站立','行走','奔跑'];
 
 function backdrop(scene) {
   const e=new Etching();
@@ -39,24 +42,35 @@ function backdrop(scene) {
   }
 }
 
+// A treadmill in the gallery: feed the actual rig ground travel but cancel
+// the translation after posing. This never touches a live actor or game time.
 function costume(id) {
-  const e={visual:new THREE.Group(),upperBody:new THREE.Group(),world:{id}};
-  e.visual.add(e.upperBody);
-  build({enemy:e,variant:0,elite:false});
-  for(const arm of e.arms) {
-    arm.shoulder.rotation.set(-.17,0,.14*arm.side);
-    arm.elbow.rotation.x=.39;
-    arm.wrist.rotation.y=arm.side*.86;
-  }
-  for(const leg of e.legs) leg.hip.rotation.y=-.13*leg.side;
-  e.visual.position.y=-.933;
-  return e.visual;
+  const root=new THREE.Group(), actor=new Runner(root,null,id);
+  const pose={position:new THREE.Vector3(),velocity:new THREE.Vector3(),time:0,
+    eyeStand:1.66,eyeCrouch:1.02,eyeHeight:1.66,yaw:0,pitch:0,peekAmount:0,
+    grounded:true,landingDip:0,recoil:0,horizontalSpeed:0};
+  root.pose=(motion,dt)=>{
+    pose.time+=dt;
+    pose.sprinting=motion===2;
+    pose.horizontalSpeed=THREE.MathUtils.damp(pose.horizontalSpeed,[0,1.45,8.5][motion],18,dt);
+    pose.position.z-=pose.horizontalSpeed*dt;
+    actor.update(pose,dt);
+    actor.position.set(0,0,0);
+    actor.shadow.visible=false;
+  };
+  return root;
 }
 
 export class Showroom {
   constructor() {
     this.open=false;
     this.index=0;
+    this.motion=0;
+    const motion=get('show-motion');
+    motion.addEventListener('click',()=>{
+      this.motion=(this.motion+1)%motions.length;
+      motion.textContent='动作 · '+motions[this.motion];
+    });
     this.scene=new THREE.Scene();
     this.camera=new THREE.PerspectiveCamera(36,1,.05,24);
     this.pivot=new THREE.Group();
@@ -114,7 +128,8 @@ export class Showroom {
   select(i) {
     this.index=(i+entries.length)%entries.length;
     const [id,title,name,detail]=entries[this.index];
-    get('show-index').textContent='0'+(this.index+1)+'   /   04';
+    get('show-index').textContent='0'+(this.index+1)+'   /   0'+entries.length;
+    get('show-motion').hidden=!this.index;
     get('show-name').textContent=title;
     get('show-caption').textContent=name+'    ·    '+detail;
     this.drag=null;
@@ -137,7 +152,9 @@ export class Showroom {
   render(renderer,aspect,dt) {
     if(this.auto) this.yaw+=dt*.243;
     const focus=this.index?Math.min(.715,(this.zoom-1)*.53):0;
-    this.pivot.children[0].position.y=this.index?-.933-focus:.113;
+    const model=this.pivot.children[0];
+    model.pose?.(this.motion,dt);
+    model.position.y=this.index?-.933-focus:.113;
     this.pivot.rotation.set(this.pitch,this.yaw,0,'XYZ');
     this.camera.position.z=4.14/Math.min(1,aspect*(this.index?1.72:1.1));
     this.camera.aspect=aspect;

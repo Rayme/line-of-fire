@@ -25,7 +25,11 @@ export function solveArm(arm, target, pole, handRotation) {
 export function poseArm(arm,target,rotation,reach) {
   const s=arm.side;
   arm.shoulder.position.set(s*(.268-.004*reach),1.388-.018*(1-reach),-.091*reach);
-  const pole=new THREE.Vector3(s*(1.08+.52*reach),-.41-1.41*reach,.12-.64*reach);
+  // Tuck the free elbow behind the ribs. On joining the grip it rolls down
+  // and slightly out, keeping the forearm clear of the front of the coat.
+  const free=THREE.MathUtils.smoothstep(target.x*s,.18,.285)*(1-reach);
+  const drive=free*THREE.MathUtils.smoothstep(-target.z,.13,.45);
+  const pole=new THREE.Vector3(s*(1.08+.52*reach-.76*free),-.41-1.41*reach-.77*drive,.12-.64*reach+.77*free);
   solveArm(arm,target,pole,rotation);
 }
 
