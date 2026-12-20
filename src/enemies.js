@@ -534,8 +534,12 @@ export class Enemy {
         this.aimTimer -= dt;
         if (this.aimTimer <= 0) {
           if (this.visiblePlayer || this.canSuppress()) {
-            this.state = 'burst';
-            this.shotTimer = 0;
+            const pit=this.player.game?.endless;
+            if(pit && !pit.tryBurst()) this.aimTimer=.32;
+            else {
+              this.state = 'burst';
+              this.shotTimer = 0;
+            }
           } else {
             this.state = 'search';
             this.searchTimer = 1.5;
@@ -557,7 +561,12 @@ export class Enemy {
               this.state = 'recover';
               this.recoverTimer = 1.35 + Math.random() * 1.15;
             } else {
-              this.shotTimer = this.burstQueue[0] === 'head' ? 0.42 : 0.3 + Math.random() * 0.14;
+              const high=this.burstQueue[0]==='head';
+              const pit=this.player.game?.endless;
+              // Commit the last shot to the lit point. A lateral dodge after
+              // the laser rises now works even against a close-range attacker.
+              if(high && pit) this.committedHead=this.lastKnownHead.clone();
+              this.shotTimer = high ? (pit ? .78 : .42) : (pit ? .46 : .3)+Math.random()*.14;
             }
           }
         }
@@ -586,12 +595,13 @@ export class Enemy {
     }
 
     this.aimTargetPart=this.burstQueue[0]||'body';
+    if(this.state!=='burst' || this.aimTargetPart!=='head') this.committedHead=null;
     const aimPoint=this.getAimPoint(this.aimTargetPart);
 
     let laserStrength = 0;
     if (!this.coverBlocksFire() && (this.visiblePlayer || this.canSuppress())) {
-      if (this.state === 'aim') laserStrength = Math.max(0, Math.min(1, (1 - this.aimTimer / 0.6)));
-      else if (this.state === 'burst') laserStrength = 1;
+      if (this.state === 'aim') laserStrength = THREE.MathUtils.clamp(1-this.aimTimer/.88,0,1);
+      else if (this.state === 'burst') laserStrength = this.aimTargetPart==='head' ? 1.85 : 1;
     }
     this.updateLaser(laserStrength, aimPoint);
   }
@@ -775,7 +785,7 @@ export class Enemy {
   }
 
   getAimPoint(part) {
-    return part === 'head' ? this.lastKnownHead : this.lastKnownChest;
+    return part === 'head' ? (this.committedHead ?? this.lastKnownHead) : this.lastKnownChest;
   }
 
   alert(pos, source = 'noise', delay = 0) {

@@ -17,7 +17,7 @@
 
 港区的货柜、吊机、船体和巡逻点位于 `src/harbor.js`，海面、天空和远山位于 `src/tide.js`。地面虚线和飞行轨迹共用 `src/convoy.js` 的 waypoints。调整折点后请同步核对 stops 和泊位光圈，运行 npm test 验证整条路线。
 
-第三人称使用独立的渲染相机，角色只参与画面绘制。`src/gait.js` 中的 `Stride.advance` 按碰撞处理后的水平位移推进：`phase=0` 为 `side` 脚落地，另一脚的步龄多 1。玩家只在 `Player.update` 推进一次，脚步声、第一人称镜头与手枪、越肩人物共享此时钟；守卫和鉴赏室用自己的时钟。`Gait.update` 先求支撑与腾空时长、足底滚动、髋肩反扭和骨盆高度，再解固定长度的腿。调整靴形时保持本地鞋底 −49 mm、前趾 −190 mm、后跟 +80 mm 与 `pivot` 一致。改动作后检查四向落脚、转身和收步，以及 `src/reload.js` 共用时间线的换弹、暂停恢复、贴墙回收、换肩和下蹲。
+第三人称使用独立的渲染相机，角色只参与画面绘制。`src/gait.js` 中的 `Stride.advance` 按碰撞处理后的水平位移推进：`phase=0` 为 `side` 脚落地，另一脚的步龄多 1。玩家只在 `Player.update` 推进一次，脚步声、第一人称镜头与手枪、越肩人物共享此时钟；守卫和鉴赏室用自己的时钟。`Gait.update` 先求支撑与腾空时长、足底滚动、髋肩反扭和骨盆高度，再解固定长度的腿。调整靴形时保持本地鞋底 −49 mm、前趾 −190 mm、后跟 +80 mm 与 `pivot` 一致。改动作后检查四向落脚、转身和收步，以及 `src/reload.js` 共用时间线的换弹、暂停恢复、贴墙回收、换肩和下蹲。 第三人称死亡使用 `Collapse` 和 `deathTimer`，需运行 `test/flow.js` 挂接的 `test/death-view.js` 五图检查。
 
 `src/surfaces.js` 在首次使用时生成一张 256 × 256 的可平铺纹理，RGBA 四个通道分别存放低频纹理、方向纹理、颗粒和编织图案。地图在静态合批后按材质名称选择表面效果，活动模型按局部坐标采样。新增效果时请保留原有的着色器钩子和独立缓存键。港口的倒影复用场景几何，切换章节时随地图释放渲染目标。
 
@@ -27,22 +27,22 @@
 
 ### 深井无尽模式
 
-深井（内部 id `endless`，章节代号 05）在 `src/endless.js`：`buildEndless(w)` 构建 30 × 30 米的地下熔炉斗场，`EndlessDirector` 负责增援与尸体清理。`World` 构造时按 `mapId === 'endless'` 调用前者；`Game.resetRun()` 在 `world.objective === 'endless'` 时创建 director，`Game.update()` 只在 `playing && !debugNoAI` 时调用 `director.update(dt)`。`EnemyManager` 为此新增 `spawn(spec)` 与 `remove(enemy)`；固定章节仍只走构造时的 `build()`。
+深井（内部 id `endless`，章节代号 05）在 `src/endless.js`：`buildEndless(w)` 构建 38 × 38 米的地下熔炉斗场，`src/pit-director.js` 的 `EndlessDirector` 负责增援与尸体清理。`World` 构造时按 `mapId === 'endless'` 调用前者；`Game.resetRun()` 在 `world.objective === 'endless'` 时创建 director，`Game.update()` 只在 `playing && !debugNoAI` 时调用 `director.update(dt)`。`EnemyManager` 为此新增 `spawn(spec)` 与 `remove(enemy)`；固定章节仍只走构造时的 `build()`。
 
 地图接口：
 
-- `w.spawn = (0, 0, 13)`、`w.spawnYaw = 0`；无 `w.exit` / `w.stations` / `w.route`，`objective = 'endless'`，所以 `Mission.won()` 恒为 false，也没有检查点。
-- `w.spawnPoints`：12 个 `{x, z, heading}` 增援点，必须全在 `w.arenaZone` 内且 `clearPosition(w, point, 0.4)` 为真；`heading` 让守卫面向场内，通常为 `Math.atan2(x, z)`。开局 `w.enemySpecs` 三名守卫（`E-01`–`E-03`）应藏在掩体/屏风后，从出生眼位看不到。
-- `w.arenaZone = [-14, 14, -14, 14]` 是敌人活动和寻路范围；`w.navigationNodes` 用 2.4 米网格加全部增援点，`World` 构造末尾会过滤不可站立节点并连边。新增掩体后要确认增援点与网格仍能连通。
+- `w.spawn = (0, 0, 16)`、`w.spawnYaw = 0`；无 `w.exit` / `w.stations` / `w.route`，`objective = 'endless'`，所以 `Mission.won()` 恒为 false，也没有检查点。
+- `w.spawnPoints`：14 个 `{x, z, heading}` 增援点，必须全在 `w.arenaZone` 内且 `clearPosition(w, point, 0.4)` 为真；`heading` 让守卫面向场内，通常为 `Math.atan2(x, z)`。开局 `w.enemySpecs` 三名守卫（`E-01`–`E-03`）应藏在掩体/屏风后，从出生眼位看不到。
+- `w.arenaZone = [-18.7, 18.7, -18.7, 18.7]` 是敌人活动和寻路范围；`w.navigationNodes` 用 3 米网格和外圈接点加全部增援点，`World` 构造末尾会过滤不可站立节点并连边。新增掩体后要确认增援点与网格仍能连通。
 - `w.maxGuards = 24`：给 `DistantCast` 的实例容量；存活上限由 director 控制在 8 以内，但尸体在清理前也占容量。增援点、开局守卫、纸鹤点（`src/folds.js` 的 `collection.endless`）、`w.menuCamera` 是这一张地图的入口数据。
 - `w.playerBodyHits = 6`：玩家躯干要中多少枪才倒下；`Player.takeDamage()` 读取 `world.playerBodyHits`，未设置的四章回退为 3。深井的 6 枪对应 1–3 枪受伤、4–5 枪重伤、第 6 枪死亡（`criticalAt = ceil(limit * 2 / 3)`）；头部中枪在任何模式都是一枪致命。改这个值会直接改变深井难度，记得同步改 `test/regression.js` 的「The Pit doubles the player torso-hit limit...」和 README 战斗规则。
 
 增援规则（改平衡先看这里）：
 
-- 存活上限 `cap = min(8, 4 + floor(kills / 10))`；`spawnTimer` 每帧递减，`enemies.remaining < cap && spawnTimer <= 0` 时只补一名。开局 3 名，`spawnTimer` 从 1.2 秒开始，随后每次成功补位重置为 `max(0.8, 1.6 - kills * 0.012)` 秒；到上限后计时器停在 0，下一次击杀会在下一帧补位。
-- 动态 spec 的编号是 `E-04` 起，只在成功 `spawn` 后自增；命中率 `min(0.78, 0.52 + min(0.2, kills * 0.004) + (n % 3) * 0.02)`，反应 `max(0.82, 1.18 - kills * 0.006)`；第 8 击杀后每第 5 名增援为精英；`aggression: 1`。
-- 选点优先：离玩家 ≥ 6 米、不拥挤（存活守卫 1.8 米内）、1.2 m 与 1.65 m 高度都不在玩家视线内、冷却中/刚用过的点靠后；没有满足视线的点时选最远的合法点，避免在枪口前凭空出现。
-- 入场情报：首帧和每次成功增援后都会调用 `enemy.alert(player.position.clone(), 'signal', delay)`（增援 stagger 0.35 秒）。这让藏在屏风后的守卫和源源不断的增援朝玩家当前方向推进；之后 `Enemy` 仍按正常的视线/枪声/记忆规则行动。删掉这一步会让新守卫停在暗处不来找你。
+- 保留首发三名，首帧各读取一次玩家位置，延迟 2.4 / 4.9 / 7.4 秒行动。首轮补位计时 7 秒，之后为 `max(1.12, 2.85 - kills * .032)`，击杀后至少留 1.55 秒，清场后重置为 3.25 秒。存活上限 `min(8, 4 + floor(kills / 10))`。
+- 距离 ≥11 米、与活守卫距离 ≥2.2 米、1.15 与 1.8 米高度双遮挡，优先未冷却限制的点。无合适点延后 .45 秒。编号从 E-04 开始，15 杀后每逢 5 的倍数为精英。增援只在入场读取一次目标位置。
+- `tryBurst` 控制三连射的起始间隔，随击杀从 2.15 秒缩到 .78 秒。`Enemy` 第二枪后冻结第三枪目标 .78 秒；仅深井冻结，全部地图增强激光预警。
+- `hurt` 在受伤时重置 5 秒恢复计时，`recover` 每次减一处伤，此后每 3 秒恢复一次，保留本局曾受伤标记。仅在深井正常实战计时。
 - 尸体由 `corpses: Map<Enemy, 秒>` 累计，neutralized 后约 3.5 秒 `enemies.remove(e)`；不修改 `stats.kills` / `neutralizedCount`。`Game.finishRound(false)` 对 endless 仍按 eligible（非 debug、非续关）调用 `endlessRecord` 与 `badges`；记录在 `src/mission.js` 的 `lof.endless.v1`，挑战在 `goals.endless`，菜单/结算由 `ui.js` 的 endless 分支读取。
 - 改 `spawnPoints`/`arenaZone` 或掩体后，运行 `npm test`，至少核对 `test/regression.js` 的「endless pit keeps spawn points...」与 `test/flow.js` 的 endless 增援/死亡/纪录断言。想加新地图时，`chapters` 仍是四章剧情顺序，`maps` 才包含额外模式；`changeMap` 用 `maps`，`下一章` 只用 `chapters`。
 

@@ -244,16 +244,29 @@ export class AudioEngine {
 
   reload(cue) {
     if (!this.ready) return;
-    if (cue === 'start') {
-      this.noise({ dur: 0.035, vol: 0.07, freq: 1900, q: 2.6, type: 'bandpass' });
-    } else if (cue === 'drop') {
-      this.noise({ dur: 0.04, vol: 0.08, freq: 1100, q: 2, type: 'bandpass' });
-      this.tone({ freq: 260, endFreq: 180, dur: 0.045, vol: 0.04, type: 'square', when: 0.06 });
-    } else if (cue === 'seat') {
-      this.noise({ dur: 0.045, vol: 0.09, freq: 2600, q: 2.5, type: 'bandpass' });
-      this.tone({ freq: 520, endFreq: 700, dur: 0.04, vol: 0.035, type: 'square', when: 0.06 });
-    } else if (cue === 'return') {
-      this.noise({ dur: 0.03, vol: 0.055, freq: 3600, q: 3, type: 'bandpass' });
+    // Close, dry mechanical transients. Only schedule within the current
+    // animation cue, so interrupting a reload cannot play a later stage.
+    const click=(when,freq,vol,dur,pan=.12)=>this.noise({when,freq,vol,dur,pan,q:1.2,attack:.001,send:.06});
+    const knock=(when,freq,endFreq,vol,dur)=>this.tone({when,freq,endFreq,vol,dur,type:'triangle',pan:.1,attack:.001});
+    if(cue==='start') {
+      click(0,1150,.14,.105);                  // glove turning on the frame
+      click(.052,2960,.22,.034);
+      knock(.055,570,240,.102,.049);
+    } else if(cue==='drop') {
+      click(0,2100,.26,.038);                  // catch, then magazine sliding free
+      knock(.004,392,184,.14,.072);
+      click(.026,920,.21,.152,-.04);
+      click(.093,3240,.16,.042,-.12);
+    } else if(cue==='seat') {
+      click(0,830,.31,.076,-.06);              // palm strike and two-part latch
+      knock(0,224,89,.22,.105);
+      click(.022,2400,.34,.055);
+      knock(.029,980,680,.086,.046);
+      click(.073,3590,.155,.034);
+    } else if(cue==='return') {
+      click(0,1380,.2,.074);                  // short metal travel and stop
+      click(.046,2870,.26,.048);
+      knock(.049,410,167,.13,.059);
     }
   }
 

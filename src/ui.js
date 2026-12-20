@@ -283,7 +283,9 @@ export class UI {
     if (missions[this.map]?.endless) {
       const guide = $('exit-guidance');
       const kills = String(Math.max(0, Math.trunc(Number(stats?.kills) || 0))).padStart(2, '0');
-      const text = '击杀 ' + kills + '  ·  存活 ' + now;
+      const pit=player.game?.endless;
+      const status=pit && player.bodyHits ? '恢复倒计时 '+Math.max(1,Math.ceil(pit.recovery))+' 秒' : '存活 '+now;
+      const text = '第 '+(pit?.wave??1)+' 波  ·  击杀 ' + kills + '  ·  ' + status;
       if (guide.textContent !== text) guide.textContent = text;
       guide.classList.remove('hidden');
       return;

@@ -188,6 +188,122 @@ export class Runner {
   }
 }
 
+// Capture the last rendered joints, not Player.updateDeath's rolling, sinking
+// eye. Sample from the simulation clock so a resize or a missed frame is safe.
+class Collapse {
+  constructor(r,p,world,cam,side) {
+    const live=r.visual.visible;
+    if(!live) r.update(p,0); // ADS, close cover, or death before the first draw
+    this.start=p.position.clone();
+    const floor=world.landingTop(p.position.x,p.position.z,p.radius,p.position.y);
+    this.floor=Number.isFinite(floor)?floor:p.position.y;
+    this.yaw=p.yaw;
+    this.hip=r.legs[0].hip.position.clone().lerp(r.legs[1].hip.position,.5);
+    r.gun.visible=r.incoming.visible=r.outgoing.visible=r.flash.visible=false;
+    this.tracks=[];
+    const pose=(joint,x,y,z,to=joint.position)=>{
+      this.tracks.push({joint,from:joint.position.clone(),to:to.clone(),
+        q:joint.quaternion.clone(),end:new THREE.Quaternion().setFromEuler(new THREE.Euler(x,y,z))});
+    };
+    pose(r.pelvis,0,0,0,v());
+    pose(r.leanPivot,.04,0,0,v(0,1,0));
+    pose(r.headVisual,-.1,.48*side,0);
+    for(const panel of r.coatTail.children) pose(panel,0,0,0);
+    // First buckle the knees, then slide the heels forward. These angles
+    // are relative to the ground, independent of the spine's rotation.
+    const legPose=(joint,mid,x,y,z,to)=>{
+      pose(joint,x,y,z,to);
+      this.tracks.at(-1).mid=new THREE.Quaternion().setFromEuler(new THREE.Euler(mid,0,z));
+    };
+    for(const {hip,knee,shoe,side:s} of r.legs){
+      legPose(hip,1.61,s>0?1.99:1.79,0,.16*s,v(.11*s,.86,0));
+      legPose(knee,-2.47,s>0?-.78:-.4,0,0);
+      legPose(shoe,.86,-.24,-.35*s,0);
+    }
+    for(const {shoulder,elbow,wrist,side:s} of r.arms){
+      pose(shoulder,-.13,0,s*(s>0?.7:.42),v(.265*s,1.38,0));
+      pose(elbow,.23,0,-.32*s);
+      pose(wrist,0,.48*s,0);
+    }
+    // Turn across a wall or along the tread instead of falling into it.
+    const local=(x,y,z,angle=0)=>v(x,y,z).applyAxisAngle(v(0,1,0),this.yaw+angle);
+    const base=v(p.position.x,this.floor+.26,p.position.z);
+    let best=-1;
+    for(const angle of [0,.78,-.78,Math.PI/2]){
+      const room=Math.min(...[-1,1].map(s=>sweepFraction(world,base,local(0,0,.89*s,angle),.21)));
+      if(room>best){this.turn=angle;best=room;}
+      if(room===1)break;
+    }
+    // Keep the actual shoulder shot when possible. When the live view was
+    // suppressed, choose a swept side/reverse shot once, never the eye.
+    this.pivot=this.start.clone().add(v(0,1.25,0));
+    this.boom=cam.position.clone().sub(this.pivot);
+    this.rotation=live?cam.quaternion.clone():null;
+    this.fov=live?cam.fov:71;
+    // The entire boom descends with an airborne runner. Sweep against the
+    // vertical span once so a ledge can't snap the camera inward mid-fall.
+    const drop=this.start.y-this.floor;
+    const span=drop>0?{colliders:world.colliders.map(c=>({...c,maxY:c.maxY+drop}))}:world;
+    const fit=offset=>offset.multiplyScalar(sweepFraction(span,this.pivot,offset,.21));
+    if(!live || this.boom.y<-.45 || fit(this.boom).length()<1.1){
+      let reach=0;
+      for(const offset of [local(.78*side,.94,3.08),local(2.7*side,1,.12),local(-2.7*side,1,.12),local(.78*side,1,-2.8),local(.1,2.5,.1)]){
+        const length=fit(offset).length();
+        if(length>reach){this.boom=offset;reach=length;}
+        if(reach>2)break;
+      }
+      this.rotation=null;
+    }
+  }
+
+  update(r,cam,time){
+    const fold=smoothstep(time,0,.56), fall=smoothstep(time,.16,.91);
+    const buckle=smoothstep(time,0,.4), slide=smoothstep(time,.4,.93);
+    const hip=this.hip.clone().lerp(v(0,.86,0),fold);
+    for(const {joint,from,to,q,mid,end} of this.tracks){
+      joint.position.lerpVectors(from,to,fold);
+      if(mid)joint.quaternion.slerpQuaternions(q,mid,buckle).slerp(end,slide);
+      else joint.quaternion.slerpQuaternions(q,end,fold);
+    }
+    const tilt=new THREE.Quaternion().setFromAxisAngle(v(1,0,0),fall*1.53);
+    for(const joint of [r.pelvis,r.leanPivot]){
+      joint.position.sub(hip).applyQuaternion(tilt).add(hip);
+      joint.quaternion.premultiply(tilt);
+    }
+    r.visual.rotation.y=this.yaw+this.turn*fall;
+    r.position.copy(this.start);
+    // Support the lowest visible piece (boot, coat, hand or mask) throughout
+    // the change of contact. Ignore hidden reload props and the floor decal.
+    r.shadow.visible=false;
+    r.visual.updateMatrixWorld(true);
+    const box=new THREE.Box3();
+    let bottom=Infinity;
+    r.visual.traverseVisible(part=>{
+      if(!part.geometry)return;
+      if(!part.geometry.boundingBox)part.geometry.computeBoundingBox();
+      bottom=Math.min(bottom,box.copy(part.geometry.boundingBox).applyMatrix4(part.matrixWorld).min.y);
+    });
+    const height=Math.max(this.floor,this.start.y-11*time*time);
+    for(const joint of [r.pelvis,r.leanPivot,...r.legs.map(l=>l.hip)])
+      joint.position.y+=this.start.y-bottom+.003;
+    r.position.y=height;
+    r.shadow.visible=height===this.floor;
+    r.visual.updateMatrixWorld(true);
+
+    const pivot=this.pivot.clone();
+    pivot.y+=height-this.start.y;
+    cam.position.copy(pivot).add(this.boom);
+    cam.lookAt(pivot.add(v(0,-.99*fall,0)));
+    const settle=smoothstep(time,0,.65);
+    if(this.rotation){
+      cam.quaternion.slerp(this.rotation,1-settle);
+      cam.rotation.reorder('YXZ');
+      cam.rotation.z=0;
+    }
+    cam.fov=lerp(this.fov,71,settle);
+  }
+}
+
 export class Shoulder {
   constructor(){
     this.enabled=false;
@@ -199,6 +315,7 @@ export class Shoulder {
   }
 
   reset(){
+    this.collapse=null;
     if(this.runner) {
       this.runner.visual.visible=false;
       this.runner.attention=0;
@@ -219,8 +336,20 @@ export class Shoulder {
       ui.crosshair.style.translate='';
       return eye;
     };
-    if(!this.enabled || game.state==='menu' || p.dead || (!p.reloading && p.adsT>.08)) return first();
+    if(!this.enabled || game.state==='menu') return first();
     const cam=this.camera;
+    if(p.dead){
+      ui.crosshair.style.translate='';
+      this.runner??=new Runner(game.scene,p.weapon.userData);
+      this.runner.patch.material.color.setHex(this.tint);
+      this.collapse??=new Collapse(this.runner,p,world,cam,this.side);
+      this.collapse.update(this.runner,cam,p.deathTimer);
+      cam.aspect=eye.aspect;cam.near=.04;cam.far=eye.far;
+      cam.updateProjectionMatrix();
+      cam.updateMatrixWorld(true);
+      return cam;
+    }
+    if(!p.reloading && p.adsT>.08) return first();
     this.offset=damp(this.offset,this.side,13,dt);
     // Leave room for the trailing boot without changing the gameplay ray.
     const boom=v(.78*this.offset,.44,3.08+.16*p.stride.run).applyQuaternion(eye.quaternion);

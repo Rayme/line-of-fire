@@ -448,15 +448,14 @@ class Game {
     else if (info.cause === 'limb') this.pushFeed('HOSTILE DOWN // LIMB', '');
     else this.pushFeed('HOSTILE DOWN // INCAPACITATED', '');
     this.player.shake = Math.min(1, this.player.shake + 0.08);
-    if (remaining === 0 && this.state === 'playing') {
+    if (remaining === 0 && this.state === 'playing' && !this.endless) {
       if (this.world.objective === 'eliminate') this.beginVictory();
-      else if (this.world.objective === 'endless') {
-        // The director fills the empty slot on the next frame; stay quiet.
-      } else this.ui.toast(this.world.objective !== 'escape' ? '威胁已解除 · 继续任务' : '威胁已解除，继续前往安全出口');
+      else this.ui.toast(this.world.objective !== 'escape' ? '威胁已解除 · 继续任务' : '威胁已解除，继续前往安全出口');
     }
   }
 
   onPlayerDamaged(level, part) {
+    this.endless?.hurt();
     const text = part === 'limb' ? 'GRAZED' : level >= 2 ? 'CRITICAL — MOVE' : 'HIT — TORSO';
     this.pushFeed(text, level >= 2 ? 'head' : '');
     this.player.shake = Math.min(1.5, this.player.shake + (level >= 2 ? 0.65 : 0.25));
@@ -468,6 +467,7 @@ class Game {
     this.input.enabled = false;
     this.input.clear();
     this.endCountdown = 1.9;
+    this.ui.hud.classList.add('hidden');
     this.player.setWeaponVisible(false);
     this.pushFeed(cause === 'head' ? 'FATAL // HEAD' : 'FATAL // BLOOD LOSS', 'head');
   }

@@ -973,7 +973,14 @@ check('harbor patrols walk before contact and remain on the pier',()=>{
 check('endless pit keeps spawn points, the opening cast and the floor lattice legal',()=>{
   assert.equal(pit.objective,'endless');
   assert.equal(pit.enemySpecs.length,3);
-  assert.ok(pit.spawnPoints.length>=8);
+  assert.ok(pit.spawnPoints.length>=14);
+  assert.ok(pit.arenaZone[1]-pit.arenaZone[0]>=37);
+  for(const sign of [-1,1]) {
+    const edge=sign*17.6;
+    assert.ok(clearRoute(pit,v(edge,0,-17.6),v(edge,0,17.6),.34));
+    assert.ok(clearRoute(pit,v(-17.6,0,edge),v(17.6,0,edge),.34));
+    assert.ok(clearRoute(pit,v(-17.6,0,sign*9.6),v(17.6,0,sign*9.6),.34));
+  }
   assert.ok(clearPosition(pit,pit.spawn,.34));
   for(const p of pit.spawnPoints){
     const at=v(p.x,0,p.z);

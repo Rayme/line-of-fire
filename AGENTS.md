@@ -16,7 +16,7 @@ LINE OF FIRE is a self-contained, offline-capable 3D first-person shooter built 
 | Area | Files |
 | --- | --- |
 | Game loop, modes, pointer lock, deployment/run stats, enemy-shot resolution | `src/main.js` |
-| Endless arena (深井), live reinforcement director, menu camera | `src/endless.js` (`buildEndless`, `EndlessDirector`), `src/mission.js` (`endlessRecord`, `maps`), `src/folds.js` (`collection.endless`) |
+| Endless arena (深井), live reinforcement director, menu camera | `src/endless.js` (`buildEndless`), `src/pit-director.js` (`EndlessDirector`), `src/mission.js` (`endlessRecord`, `maps`), `src/folds.js` (`collection.endless`) |
 | Hotel corridors, route, navigation nodes, guard specs, exit trigger | `src/hotel.js` |
 | Collision, ray/sight queries, interior training map, materials | `src/world.js` |
 | First-person movement, camera, Q/E lean, weapon pose, player damage | `src/player.js`, `src/peek.js` |
@@ -69,7 +69,7 @@ Do not break these when changing art or layout:
 9. **No external CDN or asset dependency.** The final `LINE_OF_FIRE.html` must work offline. If adding glTF/textures, add a real asset pipeline and document it.
 10. **Performance target:** keep the arena playable at 60 fps on a normal desktop GPU.
 11. **Debug API:** keep `window.__LOF` working for automated browser testing unless the user explicitly asks to remove it.
-12. **Endless (深井) has no exit, checkpoint or victory.** Death alone ends the run; the director keeps 4–8 guards live, refills after kills, and retires corpses. Keep `world.spawnPoints` inside `world.arenaZone`, `world.maxGuards` large enough for live guards + corpses, and the director gated off when `debugNoAI` is true. It writes `lof.endless.v1` and `lof.badges.v1.endless` only for eligible runs.
+12. **Endless (深井) has no exit, checkpoint or victory.** Death alone ends the run; the director ramps to a 4–8 guard cap, staggers bursts, allows recovery after 5 seconds without damage, and retires corpses. Only the Pit locks the third shot to its telegraphed position. Keep `world.spawnPoints` inside `world.arenaZone`, `world.maxGuards` large enough for live guards + corpses, and the director gated off when `debugNoAI` is true. It writes `lof.endless.v1` and `lof.badges.v1.endless` only for eligible runs.
 13. **Music stays procedural and offline.** `src/music.js` synthesizes a shared 16-bar foundation, rotating phrases, gunshot-responsive dynamics and a Pit layer; no audio files/CDN or hidden AI cues. Keep all paths on `Music.bus` → `AudioEngine.master` so `M` mutes them with the sound effects, and keep `Game.loop` feeding `AudioEngine.updateMusic(dt, state, endless)` (full in play, ducked elsewhere). The first gesture unlocks audio via `wakeAudio`; node tests run with no AudioContext, so `init()`/`updateMusic()` must stay no-ops without Web Audio.
 
 ## Verification
@@ -78,7 +78,7 @@ After code changes:
 
 1. Run `npm run build` and confirm `dist/index.html`, `dist/game.js`, and `LINE_OF_FIRE.html` are produced.
 2. Open the local server and check the browser console for errors.
-3. Check: start menu and map selection (including the fifth endless card), pointer lock, WASD, Q/E lean and exposed headshots, pause/resume, reload, one headshot kill, three torso-hit down, all stair routes, victory/death overlays; in 深井 check live refills, no victory after a wipe, death-only survival report and saved records; hear the BGM start after the first gesture, duck on pause/menu, and mute together with SFX on M.
+3. Check: start menu and map selection (including the fifth endless card), pointer lock, WASD, Q/E lean and exposed headshots, pause/resume, reload, one headshot kill, three torso-hit down, all stair routes, victory/death overlays and retained third-person death camera on all maps; in 深井 check live refills, no victory after a wipe, death-only survival report and saved records; hear the BGM start after the first gesture, duck on pause/menu, and mute together with SFX on M.
 4. Use `window.__LOF` for scripted checks when a browser automation tool is available:
 
 ```js

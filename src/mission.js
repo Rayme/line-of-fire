@@ -8,8 +8,8 @@ export const maps = [...chapters,'endless'];
 export const missions = {
   endless: {
     title:'深井', english:'The Pit', mode:'生存', code:'05', time:'∞',
-    objective:'在深井里抵御无尽的守卫，直到倒下。', hint:'守卫会从四周持续涌入；击杀越多，增援越密。倒下的那一刻结算战绩。',
-    task:'SURVIVE THE PIT', intro:'守卫没有尽头。撑住，直到倒下。', endless:true
+    objective:'绕外环转移，利用炉墙避开交叉火力。', hint:'红线抬高时横移。连续 5 秒未受伤开始恢复，清场后有 3 秒换弹转移。',
+    task:'SURVIVE THE PIT', intro:'红线抬高就横移。躲过 5 秒不受伤，伤势开始恢复。', endless:true
   },
   harbor: {
     title:'潮汐港', english:'Low Tide', mode:'护送', code:'04', time:'05:38',

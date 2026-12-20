@@ -1,3 +1,4 @@
+import { checkDeathView } from './death-view.js';
 import { Album } from '../src/folds.js';
 import { endlessRecord } from '../src/mission.js';
 import { ShaderLib } from 'three';
@@ -511,3 +512,42 @@ try{
   globalThis.localStorage=savedStorage;
 }
 console.log('PASS endless arena refills, retires corpses, ends only on death and records survival time + kills');
+
+// Read the actual red line endpoint and step aside after the second shot.
+g.debugStart();
+const director=g.endless;
+assert.equal(director.tryBurst(),true);
+assert.equal(director.tryBurst(),false);
+for(let i=0;i<4;i++)g.debugDamage('body');
+const wait=seconds=>{for(let i=0;i<seconds*60;i++)director.update(1/60);};
+wait(4.9);assert.equal(g.player.bodyHits,4);
+g.debugDamage('body');wait(4.9);assert.equal(g.player.bodyHits,5);
+wait(.2);assert.equal(g.player.bodyHits,4);
+wait(3);assert.equal(g.player.woundLevel,1);
+wait(12);assert.equal(g.player.bodyHits,0);assert.equal(g.ui.currentCondition,0);
+assert.equal(g.player.woundLevel,0);
+assert.equal(g.player.wounded,true);
+assert.equal(director.tryBurst(),true);
+const guard=g.enemies.enemies[0];
+const hidden=director.pickSpawnPoint();
+assert.ok(hidden && hidden.score>0);
+const target=g.player.position.clone().set(hidden.point.x,1.8,hidden.point.z);
+assert.ok(!g.world.lineOfSight(g.player.getEyePosition(),target));
+assert.ok(target.distanceTo(g.player.getEyePosition())>=11);
+const real=g.world.lineOfSight;
+g.world.lineOfSight=()=>true;
+assert.equal(director.pickSpawnPoint(),null);
+g.world.lineOfSight=real;
+// Isolate a live burst from steering and other actors, keeping the real fire path.
+guard.position.copy(g.player.position);guard.position.z-=2.5;guard.yaw=Math.PI;
+guard.root.position.copy(guard.position);guard.root.rotation.y=guard.yaw;
+guard.alerted=true;guard.visiblePlayer=true;guard.weaponRaise=1;guard.state='burst';
+guard.staggerTimer=guard.shotTimer=0;guard.burstQueue=['body','head'];
+guard.updateMovement=()=>{};guard.callbacks={...guard.callbacks,onEnemyFire:()=>{}};
+guard.update(1/60,g.enemies);
+assert.equal(guard.aimTargetPart,'head');assert.ok(guard.shotTimer>=.75);
+const mark=guard.getAimPoint('head').clone();
+g.player.position.x+=1;guard.rememberPlayer();
+assert.ok(guard.getAimPoint('head').equals(mark));assert.ok(!guard.lastKnownHead.equals(mark));
+console.log('PASS Pit recovery, burst spacing, screened reinforcements and dodgeable high shot');
+checkDeathView(g);
